@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FolderOpen, Mic, RefreshCw } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
+import { SuccessRecordingPolicyPanel } from './SuccessRecordingPolicyPanel'
 import {
   copyRecordingTranscript,
   deleteRecordingArchive,
@@ -76,8 +77,9 @@ export function RecordingRecovery() {
         </button>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-        {t('audioRecovery.description')}
+        {t('successRecording.archiveDescription')}
       </p>
+      <SuccessRecordingPolicyPanel onSaved={() => setRevision((value) => value + 1)} />
       {externalEngine && (
         <p className="mt-2 text-xs leading-relaxed text-text-secondary">
           {t('audioRecovery.externalNotice')}
@@ -131,6 +133,19 @@ export function RecordingRecovery() {
                       )
                     : t('audioRecovery.retry')}
               </button>
+              {entry.success && (
+                <span className="text-xs text-accent">{t('successRecording.successBadge')}</span>
+              )}
+              {entry.status === 'pending' && (
+                <span className="text-xs text-text-secondary">{t('successRecording.pending')}</span>
+              )}
+              {entry.expiresAt && (
+                <span className="text-xs text-text-tertiary">
+                  {t('successRecording.expires', {
+                    date: new Date(entry.expiresAt).toLocaleString(i18n?.language ?? 'en'),
+                  })}
+                </span>
+              )}
               {entry.transcript && (
                 <button
                   type="button"

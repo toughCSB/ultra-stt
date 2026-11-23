@@ -11,6 +11,8 @@ vi.mock('../../lib/tauri', () => ({
   deleteRecordingArchive: vi.fn(),
   copyRecordingTranscript: vi.fn(),
   openRecordingArchiveFolder: vi.fn(),
+  getSuccessRecordingPolicy: vi.fn(),
+  setSuccessRecordingPolicy: vi.fn(),
 }))
 
 const recording: api.ArchivedRecording = {
@@ -32,11 +34,25 @@ beforeEach(() => {
   vi.mocked(api.openRecordingArchiveFolder).mockResolvedValue(undefined)
   vi.mocked(api.copyRecordingTranscript).mockResolvedValue(undefined)
   vi.mocked(api.deleteRecordingArchive).mockResolvedValue(undefined)
+  vi.mocked(api.getSuccessRecordingPolicy).mockResolvedValue('recent20Day24')
+  vi.mocked(api.setSuccessRecordingPolicy).mockResolvedValue(undefined)
 })
 
 afterEach(cleanup)
 
 describe('RecordingRecovery', () => {
+  it('distinguishes an interrupted output from a confirmed successful recording', async () => {
+    vi.mocked(api.listRecordingArchives).mockResolvedValue([
+      { ...recording, status: 'pending', expiresAt: '2026-11-18T00:00:00Z' },
+    ])
+    render(<RecordingRecovery />)
+    expect(
+      await screen.findByText('Input outcome unconfirmed · temporary retention'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('successRecording.successBadge'))).not.toBeInTheDocument()
+    expect(screen.getByText(/Expires/)).toBeInTheDocument()
+  })
+
   it('requires explicit destination and cost confirmation before uploading saved audio', async () => {
     useAppStore.setState({
       savedConfig: { ...useAppStore.getState().config, engine_mode: 'openai' },

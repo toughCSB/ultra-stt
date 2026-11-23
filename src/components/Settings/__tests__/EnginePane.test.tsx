@@ -19,6 +19,8 @@ vi.mock('../../../lib/tauri', () => ({
   readCredential: vi.fn(),
   setCredential: vi.fn(),
   testEngineSetup: vi.fn(),
+  getApiUsageSummary: vi.fn(async () => ({ rows: [], rateCatalogStatus: '2026-11-17' })),
+  resetApiUsage: vi.fn(async () => ({ rows: [], rateCatalogStatus: '2026-11-17' })),
 }))
 
 const credentialStatus = (
@@ -45,6 +47,47 @@ afterEach(() => {
 })
 
 describe('EnginePane', () => {
+  it('describes Mac app-local storage without reading the saved key into the renderer', async () => {
+    vi.mocked(getCredentialStatus).mockResolvedValue(credentialStatus(true, 'app-local'))
+    useAppStore.getState().updateConfig({ engine_mode: 'openai' })
+    render(<EnginePane />)
+    expect(await screen.findByText('settings.engine.appLocalKeyNotice')).toBeInTheDocument()
+    expect(screen.getByText('settings.engine.keySaved')).toBeInTheDocument()
+    expect(screen.queryByLabelText('settings.engine.apiKey')).toBeNull()
+    expect(readCredential).not.toHaveBeenCalled()
+  })
+
+  it('allows an explicit Mac local-file repair without claiming the previous key was absent', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    try {
+      vi.mocked(getCredentialStatus).mockResolvedValue(credentialStatus(false, 'unavailable'))
+      useAppStore.getState().updateConfig({ engine_mode: 'openai' })
+      render(<EnginePane />)
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'settings.engine.appLocalKeyUnavailable',
+      )
+      expect(screen.queryByText('settings.engine.keyNotSaved')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'settings.engine.repairLocalKey' }))
+      const input = screen.getByLabelText('settings.engine.apiKey')
+      fireEvent.change(input, { target: { value: 'explicit-replacement' } })
+      expect(setCredential).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'settings.engine.cancelKeyEdit' }))
+      expect(screen.queryByLabelText('settings.engine.apiKey')).toBeNull()
+      expect(screen.queryByText('settings.engine.keyNotSaved')).toBeNull()
+      expect(setCredential).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'settings.engine.repairLocalKey' }))
+      fireEvent.change(screen.getByLabelText('settings.engine.apiKey'), {
+        target: { value: 'explicit-replacement' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'settings.engine.saveKey' }))
+      await waitFor(() => expect(screen.getByText('settings.engine.keySaved')).toBeInTheDocument())
+      expect(setCredential).toHaveBeenCalledWith('stt', 'openai-transcribe', 'explicit-replacement')
+      expect(readCredential).not.toHaveBeenCalled()
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
   it('distinguishes the saved engine from a pending selection until Save succeeds', () => {
     const saved = useAppStore.getState().config
     useAppStore.getState().setSavedConfig(saved)

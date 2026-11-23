@@ -16,13 +16,63 @@ import type {
 } from '../stores/appStore'
 
 // Pipeline commands
+export interface MicrophoneTestResult {
+  deviceName: string
+  sampleRate: number
+  peakDbfs: number
+  hasSignal: boolean
+  sampleCount: number
+}
+
+export const testMicrophoneInput = (): Promise<MicrophoneTestResult> =>
+  invoke('test_microphone_input')
+
+export interface ApiUsageRow {
+  stage: string
+  model: string
+  requestedTier: string
+  appliedTier: string
+  pricingVersion: string
+  attempts: number
+  observedUsage: number
+  unknownUsage: number
+  pricedAttempts: number
+  unpricedAttempts: number
+  errors: number
+  inputTokens: number
+  outputTokens: number
+  durationSeconds: number
+  estimatedCost: number | null
+}
+
+export interface ApiUsageSummary {
+  rows: ApiUsageRow[]
+  rateCatalogStatus: string
+  persistenceWarning?: boolean
+}
+
+export const getApiUsageSummary = (): Promise<ApiUsageSummary> => invoke('get_api_usage_summary')
+
+export const resetApiUsage = (): Promise<ApiUsageSummary> => invoke('reset_api_usage')
+
 export interface ArchivedRecording {
   id: string
   createdAt: string
   durationSeconds: number
   transcript: string
   active: boolean
+  success?: boolean
+  expiresAt?: string | null
+  status?: 'successful' | 'failed' | 'active' | string
 }
+
+export type SuccessRecordingPolicy = 'off' | 'recent5OneHour' | 'recent20Day24'
+
+export const getSuccessRecordingPolicy = (): Promise<SuccessRecordingPolicy> =>
+  invoke('get_success_recording_policy')
+
+export const setSuccessRecordingPolicy = (policy: SuccessRecordingPolicy): Promise<void> =>
+  invoke('set_success_recording_policy', { policy })
 
 export const listRecordingArchives = (): Promise<ArchivedRecording[]> =>
   invoke('list_recording_archives')
@@ -222,7 +272,7 @@ export interface CredentialStatus {
   provider: string
   hasSecret: boolean
   updatedAt: string | null
-  storage: 'unavailable' | 'os-vault' | 'session-only' | 'legacy-warning'
+  storage: 'unavailable' | 'os-vault' | 'app-local' | 'session-only' | 'legacy-warning'
 }
 
 export async function getCredentialStatus(

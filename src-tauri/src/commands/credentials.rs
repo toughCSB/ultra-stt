@@ -12,6 +12,7 @@ const CREDENTIALS_CHANGED_EVENT: &str = "credentials:changed";
 pub enum CredentialStorage {
     Unavailable,
     OsVault,
+    AppLocal,
     SessionOnly,
     LegacyWarning,
 }
@@ -129,12 +130,20 @@ fn credential_status_from_vault<V: CredentialSecretReader>(
         None
     };
 
+    let storage = if cfg!(target_os = "macos")
+        && namespace == "stt"
+        && provider == crate::engine_profile::OPENAI_CREDENTIAL
+    {
+        CredentialStorage::AppLocal
+    } else {
+        CredentialStorage::OsVault
+    };
     Ok(CredentialStatus {
         namespace,
         provider,
         has_secret,
         updated_at,
-        storage: CredentialStorage::OsVault,
+        storage,
     })
 }
 
@@ -278,6 +287,29 @@ mod tests {
         assert!(status.has_secret);
         assert_eq!(status.updated_at, None);
         assert_eq!(status.storage, CredentialStorage::OsVault);
+    }
+
+    #[test]
+    fn direct_openai_status_identifies_only_the_macos_local_credential() {
+        let vault = MemoryCredentialVault::default();
+        vault
+            .set_secret("stt", crate::engine_profile::OPENAI_CREDENTIAL, "fixture")
+            .unwrap();
+        let status = credential_status_from_vault(
+            "stt".into(),
+            crate::engine_profile::OPENAI_CREDENTIAL.into(),
+            &vault,
+        )
+        .unwrap();
+        assert!(status.has_secret);
+        assert_eq!(
+            status.storage,
+            if cfg!(target_os = "macos") {
+                CredentialStorage::AppLocal
+            } else {
+                CredentialStorage::OsVault
+            }
+        );
     }
 
     #[test]

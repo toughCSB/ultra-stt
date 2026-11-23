@@ -15,8 +15,8 @@ pub fn should_toggle_on_tray_event(event: &tauri::tray::TrayIconEvent) -> bool {
     )
 }
 
-fn should_hide_main_window(visible: bool, minimized: bool) -> bool {
-    visible && !minimized
+fn should_hide_main_window(visible: bool, minimized: bool, foreground: bool) -> bool {
+    visible && !minimized && foreground
 }
 
 pub fn toggle_main_window(app: &tauri::AppHandle) {
@@ -24,6 +24,13 @@ pub fn toggle_main_window(app: &tauri::AppHandle) {
         let hide = should_hide_main_window(
             window.is_visible().unwrap_or(false),
             window.is_minimized().unwrap_or(false),
+            // A visible Mac window can be covered by another app or on another display.
+            // The first click must bring it forward; only a foreground window toggles off.
+            if cfg!(target_os = "macos") {
+                window.is_focused().unwrap_or(false)
+            } else {
+                true
+            },
         );
         let result = if hide {
             window.hide()
@@ -418,10 +425,17 @@ mod tests {
 
     #[test]
     fn tray_click_hides_visible_window_and_restores_hidden_or_minimized_window() {
-        assert!(should_hide_main_window(true, false));
-        assert!(!should_hide_main_window(false, false));
-        assert!(!should_hide_main_window(true, true));
-        assert!(!should_hide_main_window(false, true));
+        assert!(should_hide_main_window(true, false, true));
+        assert!(!should_hide_main_window(false, false, true));
+        assert!(!should_hide_main_window(true, true, true));
+        assert!(!should_hide_main_window(false, true, true));
+    }
+
+    #[test]
+    fn tray_click_raises_a_visible_window_covered_by_another_app() {
+        assert!(!should_hide_main_window(true, false, false));
+        assert!(!should_hide_main_window(false, false, false));
+        assert!(!should_hide_main_window(true, true, false));
     }
 
     #[test]

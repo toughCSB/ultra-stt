@@ -2,7 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Recovery } from './index'
 import { useAppStore, type RecoveryEntry } from '../../stores/appStore'
-import { copyRecoveryEntry, dismissRecoveryEntry, listRecordingArchives } from '../../lib/tauri'
+import {
+  copyRecoveryEntry,
+  dismissRecoveryEntry,
+  listRecordingArchives,
+  getSuccessRecordingPolicy,
+} from '../../lib/tauri'
 import i18n from '../../i18n'
 
 vi.mock('../../lib/tauri', () => ({
@@ -11,6 +16,8 @@ vi.mock('../../lib/tauri', () => ({
   retryRecordingArchive: vi.fn(),
   copyRecordingTranscript: vi.fn(),
   deleteRecordingArchive: vi.fn(),
+  getSuccessRecordingPolicy: vi.fn().mockResolvedValue('recent20Day24'),
+  setSuccessRecordingPolicy: vi.fn().mockResolvedValue(undefined),
   copyRecoveryEntry: vi.fn().mockResolvedValue(undefined),
   dismissRecoveryEntry: vi.fn().mockResolvedValue([]),
 }))
@@ -38,6 +45,7 @@ const entries: RecoveryEntry[] = [
 
 beforeEach(() => {
   vi.mocked(listRecordingArchives).mockResolvedValue([])
+  vi.mocked(getSuccessRecordingPolicy).mockResolvedValue('recent20Day24')
   void i18n.changeLanguage('ko')
   useAppStore.setState({
     ...useAppStore.getInitialState(),

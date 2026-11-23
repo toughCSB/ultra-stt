@@ -120,33 +120,73 @@ async fn complete_at(
             "OpenAI API key is not configured in Engine Selection".into(),
         ));
     }
-    let response = client
+    let model = body["model"].as_str().unwrap_or("unknown");
+    let requested_tier = body["service_tier"].as_str().unwrap_or("unknown");
+    let http_request = client
         .post(endpoint)
         .bearer_auth(api_key.trim())
         .json(body)
-        .timeout(Duration::from_secs(60))
-        .send()
-        .await?;
-    if !response.status().is_success() {
-        return Err(AppError::Api {
-            status: response.status().as_u16(),
-            body: "OpenAI AI polishing request failed; transcription is preserved".into(),
-        });
-    }
+        .timeout(Duration::from_secs(60));
+    let mut usage_attempt = (endpoint == ENDPOINT)
+        .then(|| crate::api_usage::ApiUsageAttempt::new("polish", model, requested_tier, true));
+    let response = match http_request.send().await {
+        Ok(response) => response,
+        Err(error) => {
+            if let Some(attempt) = &mut usage_attempt {
+                attempt.finish("unknown", None, true, false);
+            }
+            return Err(error.into());
+        }
+    };
+    let status = response.status();
     let mut bytes = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                if let Some(attempt) = &mut usage_attempt {
+                    attempt.finish("unknown", None, true, false);
+                }
+                return Err(error.into());
+            }
+        };
         if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            if let Some(attempt) = &mut usage_attempt {
+                attempt.finish("unknown", None, true, false);
+            }
             return Err(AppError::Config(
                 "OpenAI polishing response exceeded its size limit".into(),
             ));
         }
         bytes.extend_from_slice(&chunk);
     }
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| AppError::Config("OpenAI returned invalid polishing JSON".into()))?;
-    completed_text(&value)
+    let value: Option<Value> = serde_json::from_slice(&bytes).ok();
+    let usage = value.as_ref().and_then(crate::api_usage::response_usage);
+    let applied_tier = value
+        .as_ref()
+        .map(crate::api_usage::applied_tier)
+        .unwrap_or("unknown");
+    let verified_model = value
+        .as_ref()
+        .is_some_and(|response| crate::api_usage::response_model_matches_required(response, model));
+    if !status.is_success() {
+        if let Some(attempt) = &mut usage_attempt {
+            attempt.finish(applied_tier, usage, true, verified_model);
+        }
+        return Err(AppError::Api {
+            status: status.as_u16(),
+            body: "OpenAI AI polishing request failed; transcription is preserved".into(),
+        });
+    }
+    let result = value
+        .as_ref()
+        .ok_or_else(|| AppError::Config("OpenAI returned invalid polishing JSON".into()))
+        .and_then(completed_text);
+    if let Some(attempt) = &mut usage_attempt {
+        attempt.finish(applied_tier, usage, result.is_err(), verified_model);
+    }
+    result
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Loader2 } from 'lucide-react'
 import { errorMessage } from '../../lib/errors'
-import { getCredentialStatus, setCredential } from '../../lib/tauri'
+import { getCredentialStatus, setCredential, type CredentialStatus } from '../../lib/tauri'
 import { FormField } from './shared/FormField'
 
 type CredentialState = 'loading' | 'empty' | 'saved' | 'error'
@@ -16,12 +16,15 @@ export function OpenAiCredentialPanel() {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  const [storageKind, setStorageKind] = useState<CredentialStatus['storage'] | null>(null)
+  const isMac = navigator.platform.toUpperCase().includes('MAC')
 
   useEffect(() => {
     let active = true
     getCredentialStatus('stt', 'openai-transcribe')
       .then((status) => {
         if (!active) return
+        setStorageKind(status.storage)
         if (status.storage === 'unavailable') {
           setReadError(null)
           setCredentialState('error')
@@ -64,6 +67,11 @@ export function OpenAiCredentialPanel() {
 
   return (
     <FormField label={t('settings.engine.apiKey')}>
+      {(storageKind === 'app-local' || isMac) && (
+        <p className="mb-2 text-[12px] leading-relaxed text-text-secondary">
+          {t('settings.engine.appLocalKeyNotice')}
+        </p>
+      )}
       {credentialState === 'loading' && (
         <p role="status" className="flex items-center gap-2 text-[12px] text-text-secondary">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" />
@@ -75,7 +83,11 @@ export function OpenAiCredentialPanel() {
           <p role="alert" className="text-[12px] text-error">
             {readError
               ? t('settings.engine.keyReadFailed', { details: readError })
-              : t('settings.engine.keyVaultUnavailable')}
+              : t(
+                  isMac
+                    ? 'settings.engine.appLocalKeyUnavailable'
+                    : 'settings.engine.keyVaultUnavailable',
+                )}
           </p>
           <button
             type="button"
@@ -88,9 +100,24 @@ export function OpenAiCredentialPanel() {
           >
             {t('settings.engine.retry')}
           </button>
+          {isMac && !editing && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setEditing(true)
+                setSaveError(null)
+              }}
+              className="ml-2 rounded-[10px] border border-border px-3 py-2 text-[13px] text-text-primary hover:bg-bg-tertiary"
+            >
+              {t('settings.engine.repairLocalKey')}
+            </button>
+          )}
         </div>
       )}
-      {(credentialState === 'empty' || credentialState === 'saved') && (
+      {(credentialState === 'empty' ||
+        credentialState === 'saved' ||
+        (credentialState === 'error' && editing)) && (
         <div className="space-y-3">
           {credentialState === 'saved' && (
             <div

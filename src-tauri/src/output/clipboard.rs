@@ -1,6 +1,18 @@
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use std::sync::Arc;
 use std::sync::Mutex;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(target_os = "macos")]
+use macos as native;
+#[cfg(target_os = "windows")]
+use windows as native;
 
 use crate::error::AppError;
 
@@ -53,10 +65,29 @@ pub struct ClipboardOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardRestoreScope {
     TextOnly,
+    BoundedMultiFormat,
 }
 
 pub fn clipboard_restore_scope() -> ClipboardRestoreScope {
-    ClipboardRestoreScope::TextOnly
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        ClipboardRestoreScope::BoundedMultiFormat
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        ClipboardRestoreScope::TextOnly
+    }
+}
+
+pub fn clipboard_available() -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        native::available()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        arboard::Clipboard::new().is_ok()
+    }
 }
 
 impl Default for ClipboardOutput {
@@ -80,12 +111,14 @@ fn should_auto_paste_after_clipboard(session_type: &str) -> bool {
     !session_type.eq_ignore_ascii_case("wayland")
 }
 
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ClipboardRestoreDecision {
     Restore(String),
     KeepOutput,
 }
 
+#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
 fn clipboard_restore_decision(
     restore_enabled: bool,
     paste_succeeded: bool,
@@ -116,15 +149,19 @@ fn clipboard_insert_result(paste_succeeded: bool, inserted_text: &str) -> Insert
     }
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 #[derive(Debug)]
 struct PendingClipboardRestore {
     latest_restore_id: u64,
     original_text: Option<String>,
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 static NEXT_CLIPBOARD_RESTORE_ID: AtomicU64 = AtomicU64::new(1);
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 static PENDING_CLIPBOARD_RESTORE: Mutex<Option<PendingClipboardRestore>> = Mutex::new(None);
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn schedule_clipboard_restore(inserted_text: String, previous_text: Option<String>) {
     let (restore_id, original_text) = remember_pending_clipboard_restore(previous_text);
     std::thread::spawn(move || {
@@ -133,6 +170,7 @@ fn schedule_clipboard_restore(inserted_text: String, previous_text: Option<Strin
     });
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn remember_pending_clipboard_restore(previous_text: Option<String>) -> (u64, Option<String>) {
     let restore_id = NEXT_CLIPBOARD_RESTORE_ID.fetch_add(1, Ordering::SeqCst);
     let original_text = {
@@ -152,6 +190,7 @@ fn remember_pending_clipboard_restore(previous_text: Option<String>) -> (u64, Op
     (restore_id, original_text)
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn is_latest_clipboard_restore(restore_id: u64) -> bool {
     matches!(
         PENDING_CLIPBOARD_RESTORE
@@ -162,6 +201,7 @@ fn is_latest_clipboard_restore(restore_id: u64) -> bool {
     )
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn clear_pending_clipboard_restore(restore_id: u64) {
     let mut pending = PENDING_CLIPBOARD_RESTORE
         .lock()
@@ -171,6 +211,7 @@ fn clear_pending_clipboard_restore(restore_id: u64) {
     }
 }
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn restore_clipboard_if_safe(
     inserted_text: String,
     original_text: Option<String>,
@@ -205,6 +246,141 @@ fn restore_clipboard_if_safe(
     clear_pending_clipboard_restore(restore_id);
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+struct NativePending {
+    id: u64,
+    generation: u64,
+    snapshot: Arc<native::Snapshot>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+static NATIVE_PENDING: Mutex<Option<NativePending>> = Mutex::new(None);
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+static NATIVE_PASTE_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+static NEXT_NATIVE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn discard_confirmed_changed<T>(
+    pending: &mut Option<T>,
+    observed: Option<u64>,
+    generation: impl Fn(&T) -> u64,
+) {
+    if pending
+        .as_ref()
+        .is_some_and(|old| observed.is_some_and(|id| id != generation(old)))
+    {
+        pending.take();
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn generation_current(expected: u64, observed: Option<u64>) -> bool {
+    observed == Some(expected)
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+struct NativeWrite {
+    generation: u64,
+    restore_id: Option<u64>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn native_write(text: &str, auto_paste: bool, restore: bool) -> Result<NativeWrite, AppError> {
+    let mut pending = NATIVE_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    let observed = native::generation();
+    discard_confirmed_changed(&mut pending, observed, |old| old.generation);
+    let (snapshot, expected) = if auto_paste && restore {
+        match pending
+            .as_ref()
+            .filter(|old| observed == Some(old.generation))
+        {
+            Some(old) => (Some(Arc::clone(&old.snapshot)), Some(old.generation)),
+            None => {
+                let (snapshot, generation) = native::capture().ok_or_else(|| {
+                    AppError::Output(
+                        "Clipboard formats cannot be safely snapshotted; paste was not attempted"
+                            .into(),
+                    )
+                })?;
+                let original = match pending.as_ref() {
+                    Some(old) if old.generation == generation => Arc::clone(&old.snapshot),
+                    _ => Arc::new(snapshot),
+                };
+                (Some(original), Some(generation))
+            }
+        }
+    } else {
+        (None, None)
+    };
+    let (generation, same_source) =
+        native::write_text(text, auto_paste, expected, snapshot.as_deref())
+            .map_err(|e| AppError::Output(format!("Failed to set clipboard: {e}")))?;
+    pending.take();
+    if same_source {
+        if let Some(snapshot) = snapshot {
+            let id = NEXT_NATIVE_ID.fetch_add(1, Ordering::SeqCst);
+            *pending = Some(NativePending {
+                id,
+                generation,
+                snapshot,
+            });
+            return Ok(NativeWrite {
+                generation,
+                restore_id: Some(id),
+            });
+        }
+    }
+    Ok(NativeWrite {
+        generation,
+        restore_id: None,
+    })
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn native_cancel(id: Option<u64>) {
+    let mut pending = NATIVE_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if id.is_some_and(|id| pending.as_ref().is_some_and(|p| p.id == id)) {
+        pending.take();
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn schedule_native_restore(id: Option<u64>) {
+    let Some(id) = id else {
+        return;
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_RESTORE_DELAY_MS));
+        for attempt in 0..3 {
+            let paste_guard = NATIVE_PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pending = NATIVE_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(old) = pending.as_ref().filter(|p| p.id == id) else {
+                return;
+            };
+            match native::restore(&old.snapshot, old.generation) {
+                Ok(()) => {
+                    pending.take();
+                    return;
+                }
+                Err(error)
+                    if (error == "Clipboard is busy" || error == "Pasteboard unavailable")
+                        && attempt < 2 =>
+                {
+                    drop(pending);
+                    drop(paste_guard);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(error) => {
+                    tracing::warn!("Clipboard restore skipped or failed: {error}");
+                    pending.take();
+                    return;
+                }
+            }
+        }
+    });
+}
+
 #[cfg(not(target_os = "macos"))]
 fn paste_keys(shortcut: PasteShortcut) -> (Vec<enigo::Key>, enigo::Key) {
     use enigo::Key;
@@ -215,11 +391,22 @@ fn paste_keys(shortcut: PasteShortcut) -> (Vec<enigo::Key>, enigo::Key) {
     }
 }
 
-fn simulate_paste(shortcut: PasteShortcut) -> Result<(), AppError> {
+fn simulate_paste(
+    shortcut: PasteShortcut,
+    expected_generation: Option<u64>,
+) -> Result<(), AppError> {
     #[cfg(target_os = "macos")]
     super::ensure_accessibility_trusted()?;
 
     super::windows_modifier_guard::wait_for_modifier_release()?;
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    if expected_generation.is_some_and(|id| !generation_current(id, native::generation())) {
+        return Err(AppError::Output(
+            "Clipboard changed before paste; paste was not attempted".into(),
+        ));
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = expected_generation;
 
     use enigo::{Direction, Enigo, Keyboard, Settings};
     #[cfg(target_os = "macos")]
@@ -268,13 +455,22 @@ impl TextOutput for ClipboardOutput {
         let text = text.to_string();
         let options = self.options;
         tokio::task::spawn_blocking(move || -> Result<InsertResult, AppError> {
-            let mut clipboard = arboard::Clipboard::new()
-                .map_err(|e| AppError::Output(format!("Failed to access clipboard: {}", e)))?;
-            let previous_text = clipboard.get_text().ok();
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let _paste = NATIVE_PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let written = native_write(&text, options.auto_paste, options.restore_after_paste)?;
 
-            clipboard
-                .set_text(&text)
-                .map_err(|e| AppError::Output(format!("Failed to set clipboard: {}", e)))?;
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let previous_text = {
+                let mut clipboard = arboard::Clipboard::new()
+                    .map_err(|e| AppError::Output(format!("Failed to access clipboard: {}", e)))?;
+                let previous_text = clipboard.get_text().ok();
+
+                clipboard
+                    .set_text(&text)
+                    .map_err(|e| AppError::Output(format!("Failed to set clipboard: {}", e)))?;
+                previous_text
+            };
 
             if !options.auto_paste {
                 return Ok(InsertResult::copied_fallback(
@@ -285,6 +481,14 @@ impl TextOutput for ClipboardOutput {
 
             std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_SETTLE_MS));
 
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            if !generation_current(written.generation, native::generation()) {
+                native_cancel(written.restore_id);
+                return Err(AppError::Output(
+                    "Clipboard changed before paste; paste was not attempted".into(),
+                ));
+            }
+
             #[cfg(target_os = "linux")]
             if !should_auto_paste_after_clipboard(&crate::platform::current_session_type()) {
                 return Ok(InsertResult::copied_fallback(
@@ -293,7 +497,18 @@ impl TextOutput for ClipboardOutput {
                 ));
             }
 
-            if let Err(error) = simulate_paste(options.paste_shortcut) {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let expected_generation = Some(written.generation);
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let expected_generation = None;
+            if let Err(error) = simulate_paste(options.paste_shortcut, expected_generation) {
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                {
+                    native_cancel(written.restore_id);
+                    if !generation_current(written.generation, native::generation()) {
+                        return Err(error);
+                    }
+                }
                 tracing::warn!("Clipboard paste failed; leaving output text on clipboard: {error}");
                 let mut result = clipboard_insert_result(false, &text);
                 result.message = Some(error.to_string());
@@ -301,6 +516,9 @@ impl TextOutput for ClipboardOutput {
             }
 
             if options.restore_after_paste {
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                schedule_native_restore(written.restore_id);
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
                 schedule_clipboard_restore(text.clone(), previous_text);
             }
 
@@ -401,7 +619,27 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_restore_scope_is_text_only() {
+    fn clipboard_restore_scope_matches_platform() {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        assert_eq!(
+            clipboard_restore_scope(),
+            ClipboardRestoreScope::BoundedMultiFormat
+        );
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         assert_eq!(clipboard_restore_scope(), ClipboardRestoreScope::TextOnly);
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn busy_retry_keeps_prior_and_same_text_recopy_invalidates_generation() {
+        let mut pending = Some((41u64, "original snapshot"));
+        // A busy clipboard has no observed generation: the previous timer must survive.
+        discard_confirmed_changed(&mut pending, None, |p| p.0);
+        assert!(pending.is_some());
+        discard_confirmed_changed(&mut pending, Some(41), |p| p.0);
+        assert!(pending.is_some());
+        assert!(!generation_current(41, Some(42))); // Same text copied again, new OS ID.
+        discard_confirmed_changed(&mut pending, Some(42), |p| p.0);
+        assert!(pending.is_none());
     }
 }

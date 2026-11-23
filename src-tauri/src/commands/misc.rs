@@ -744,7 +744,13 @@ fn clipboard_diagnostic_row(probe: ProbeResult, checked_at: &str) -> DiagnosticR
         (DiagnosticStatus::Error, Some("retryDiagnostics"))
     };
     let message = if probe.ok {
-        format!("{} (text-only restore)", probe.message)
+        let scope = match crate::output::clipboard::clipboard_restore_scope() {
+            crate::output::clipboard::ClipboardRestoreScope::TextOnly => "text-only restore",
+            crate::output::clipboard::ClipboardRestoreScope::BoundedMultiFormat => {
+                "bounded multi-format restore when all formats are supported"
+            }
+        };
+        format!("{} ({scope})", probe.message)
     } else {
         probe.message
     };
@@ -869,34 +875,48 @@ fn probe_microphone_input() -> ProbeResult {
 }
 
 fn probe_clipboard_write_restore() -> ProbeResult {
-    let mut clipboard = match arboard::Clipboard::new() {
-        Ok(clipboard) => clipboard,
-        Err(error) => return ProbeResult::err(format!("Clipboard is unavailable: {error}")),
-    };
-
-    let Ok(original_text) = clipboard.get_text() else {
-        return ProbeResult::ok("Clipboard is available");
-    };
-
-    let sentinel = format!(
-        "opentypeless-diagnostic-{}",
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    );
-    if let Err(error) = clipboard.set_text(sentinel.clone()) {
-        return ProbeResult::err(format!("Clipboard write failed: {error}"));
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        if crate::output::clipboard::clipboard_available() {
+            ProbeResult::ok(
+                "Clipboard is available (read-only check; paste and restore not tested)",
+            )
+        } else {
+            ProbeResult::err("Clipboard is unavailable")
+        }
     }
 
-    let read_back = clipboard.get_text().unwrap_or_default();
-    let restore_result = clipboard.set_text(original_text);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let mut clipboard = match arboard::Clipboard::new() {
+            Ok(clipboard) => clipboard,
+            Err(error) => return ProbeResult::err(format!("Clipboard is unavailable: {error}")),
+        };
 
-    if let Err(error) = restore_result {
-        return ProbeResult::err(format!("Clipboard restore failed: {error}"));
-    }
+        let Ok(original_text) = clipboard.get_text() else {
+            return ProbeResult::ok("Clipboard is available");
+        };
 
-    if read_back == sentinel {
-        ProbeResult::ok("Clipboard write and text restore succeeded")
-    } else {
-        ProbeResult::err("Clipboard write verification failed")
+        let sentinel = format!(
+            "opentypeless-diagnostic-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        );
+        if let Err(error) = clipboard.set_text(sentinel.clone()) {
+            return ProbeResult::err(format!("Clipboard write failed: {error}"));
+        }
+
+        let read_back = clipboard.get_text().unwrap_or_default();
+        let restore_result = clipboard.set_text(original_text);
+
+        if let Err(error) = restore_result {
+            return ProbeResult::err(format!("Clipboard restore failed: {error}"));
+        }
+
+        if read_back == sentinel {
+            ProbeResult::ok("Clipboard write and text restore succeeded")
+        } else {
+            ProbeResult::err("Clipboard write verification failed")
+        }
     }
 }
 
@@ -1690,13 +1710,21 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_diagnostics_disclose_text_only_restore_scope() {
+    fn clipboard_diagnostics_disclose_platform_restore_scope() {
         let row = clipboard_diagnostic_row(
-            ProbeResult::ok("Clipboard write and restore succeeded"),
+            ProbeResult::ok(
+                "Clipboard is available (read-only check; paste and restore not tested)",
+            ),
             "2026-07-06T00:00:00",
         );
 
         assert_eq!(row.status, DiagnosticStatus::Ok);
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            assert!(row.message.contains("read-only check"));
+            assert!(row.message.contains("bounded multi-format restore"));
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         assert!(row.message.contains("text-only"));
     }
 }

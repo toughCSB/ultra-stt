@@ -1097,6 +1097,19 @@ pub fn handle_hotkey_role_event_with_mode(
                 pipeline_state,
                 pipeline::PipelineStartOptions::default(),
             );
+            #[cfg(feature = "cursor-qa")]
+            if !tap_only
+                && hotkey_mode == "hold"
+                && event_state == ShortcutState::Released
+                && matches!(
+                    pipeline_state,
+                    pipeline::PipelineState::Preparing | pipeline::PipelineState::Recording
+                )
+                && matches!(action, RecordingShortcutAction::Stop)
+            {
+                let generation = handle.state::<pipeline::PipelineHandle>().qa_generation();
+                crate::cursor_qa::release(generation);
+            }
             handle_recording_shortcut(handle, action);
         }
         role => handle_advanced_role_shortcut(handle, role, event_state),

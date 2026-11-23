@@ -3,6 +3,8 @@ import { Check, Cloud, Workflow } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import { EngineConnectionTest } from './EngineConnectionTest'
 import { OpenAiCredentialPanel } from './OpenAiCredentialPanel'
+import { ApiUsagePanel } from './ApiUsagePanel'
+import { MicrophoneTest } from './MicrophoneTest'
 
 export function EnginePane() {
   const { t } = useTranslation()
@@ -120,6 +122,8 @@ export function EnginePane() {
         engineMode={config.engine_mode}
         desktopPolishModel={config.desktop_polish_model}
       />
+      <MicrophoneTest />
+      <ApiUsagePanel />
     </div>
   )
 }

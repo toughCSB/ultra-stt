@@ -177,6 +177,11 @@ impl SttProvider for WhisperCompatProvider {
             ));
         let deadline = tokio::time::Instant::now() + request_budget;
         let direct_openai = self.provider_config.provider_name == OPENAI_TRANSCRIBE_PROVIDER;
+        let hosted_api = matches!(
+            self.provider_config.provider_name.as_str(),
+            OPENAI_TRANSCRIBE_PROVIDER | "openai-whisper"
+        ) && self.provider_config.endpoint
+            == "https://api.openai.com/v1/audio/transcriptions";
         let request_client = if direct_openai
             && self.provider_config.endpoint == "https://api.openai.com/v1/audio/transcriptions"
         {
@@ -233,18 +238,52 @@ impl SttProvider for WhisperCompatProvider {
                 }
             }
 
+            let mut usage_attempt = hosted_api.then(|| {
+                crate::api_usage::ApiUsageAttempt::new(
+                    "stt",
+                    &self.provider_config.model,
+                    "unknown",
+                    direct_openai,
+                )
+            });
             let resp_result = request.send().await;
 
             match resp_result {
                 Ok(resp) => {
                     let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
+                    if let Some(attempt) = &mut usage_attempt {
+                        let usage = parsed
+                            .as_ref()
+                            .and_then(crate::api_usage::transcription_usage);
+                        let applied = parsed
+                            .as_ref()
+                            .map(crate::api_usage::applied_tier)
+                            .unwrap_or("unknown");
+                        let verified_model = parsed.as_ref().is_none_or(|response| {
+                            crate::api_usage::response_model_matches(
+                                response,
+                                &self.provider_config.model,
+                            )
+                        });
+                        let valid_text = parsed.as_ref().is_some_and(|v| {
+                            v.get("error").is_none_or(|error| error.is_null())
+                                && v.get("text").is_some_and(|text| text.is_string())
+                        });
+                        attempt.finish(
+                            applied,
+                            usage,
+                            !status.is_success() || !valid_text,
+                            verified_model,
+                        );
+                    }
                     if direct_openai && !status.is_success() {
                         return Err(AppError::Api {
                             status: status.as_u16(),
                             body: "OpenAI transcription request failed".into(),
                         });
                     }
-                    let body = resp.text().await.unwrap_or_default();
 
                     if status.is_success() {
                         let v: serde_json::Value = serde_json::from_str(&body)
@@ -321,8 +360,18 @@ impl SttProvider for WhisperCompatProvider {
                         });
                     }
                 }
-                Err(e) if e.is_timeout() => return Err(AppError::Timeout(request_budget)),
-                Err(e) => return Err(e.into()),
+                Err(e) if e.is_timeout() => {
+                    if let Some(attempt) = &mut usage_attempt {
+                        attempt.finish("unknown", None, true, false);
+                    }
+                    return Err(AppError::Timeout(request_budget));
+                }
+                Err(e) => {
+                    if let Some(attempt) = &mut usage_attempt {
+                        attempt.finish("unknown", None, true, false);
+                    }
+                    return Err(e.into());
+                }
             }
         }
     }

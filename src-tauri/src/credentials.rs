@@ -134,6 +134,10 @@ fn system_entry(account: &str) -> Result<keyring::Entry> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn write_system_secret(account: &str, secret: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if is_macos_direct_openai_account(account) {
+        return crate::macos_openai_key::set_encoded(secret);
+    }
     with_system_vault(|| {
         system_entry(account)?
             .set_password(secret)
@@ -150,6 +154,10 @@ fn write_system_secret(_account: &str, _secret: &str) -> Result<()> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn read_system_secret(account: &str) -> Result<Option<String>> {
+    #[cfg(target_os = "macos")]
+    if is_macos_direct_openai_account(account) {
+        return crate::macos_openai_key::get_encoded();
+    }
     with_system_vault(|| match system_entry(account)?.get_password() {
         Ok(secret) => Ok(Some(secret)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -166,6 +174,10 @@ fn read_system_secret(_account: &str) -> Result<Option<String>> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn delete_system_secret(account: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if is_macos_direct_openai_account(account) {
+        return crate::macos_openai_key::remove();
+    }
     with_system_vault(|| match system_entry(account)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(anyhow!("delete system credential vault {account}: {error}")),
@@ -223,6 +235,28 @@ fn with_system_vault<Value>(operation: impl FnOnce() -> Result<Value>) -> Result
 
 fn current_credential_timestamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_direct_openai_account(account: &str) -> bool {
+    account == "stt.openai-transcribe.api_key"
+}
+
+/// The file store must never use the legacy raw-Keychain-value fallback.
+#[cfg(target_os = "macos")]
+pub(crate) fn validate_local_openai_payload(encoded: &str) -> Result<()> {
+    let payload: StoredCredentialPayload = serde_json::from_str(encoded)
+        .map_err(|_| anyhow!("invalid local OpenAI credential payload"))?;
+    if payload.version != STORED_CREDENTIAL_VERSION
+        || payload.secret_kind != "apiKey"
+        || payload.value.trim().is_empty()
+        || payload.value.len() > 8192
+        || payload.value.chars().any(char::is_control)
+        || chrono::DateTime::parse_from_rfc3339(&payload.updated_at).is_err()
+    {
+        return Err(anyhow!("invalid local OpenAI credential payload"));
+    }
+    Ok(())
 }
 
 fn encode_stored_credential(secret: &str, updated_at: &str) -> Result<String> {
@@ -784,5 +818,37 @@ mod tests {
         let resolved = resolve_stt_config_secret(&config, &vault)
             .expect("a vault read failure must not propagate");
         assert!(resolved.is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn route_is_only_the_exact_direct_openai_account() {
+        assert!(is_macos_direct_openai_account(
+            "stt.openai-transcribe.api_key"
+        ));
+        for account in [
+            "llm.openai.api_key",
+            "session.cloud.api_key",
+            "stt.openai-whisper.api_key",
+            "stt.openai-transcribe.api_key.other",
+        ] {
+            assert!(!is_macos_direct_openai_account(account));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn local_payload_rejects_corrupt_raw_and_wrong_schema_without_fallback() {
+        let valid = encode_stored_credential("fixture-key", "2026-11-18T00:00:00Z").unwrap();
+        validate_local_openai_payload(&valid).unwrap();
+        for invalid in ["fixture-raw-key", "{", "null", "{}"] {
+            assert!(validate_local_openai_payload(invalid).is_err());
+        }
+        let mut payload: serde_json::Value = serde_json::from_str(&valid).unwrap();
+        payload["version"] = serde_json::json!(2);
+        assert!(validate_local_openai_payload(&payload.to_string()).is_err());
+        payload["version"] = serde_json::json!(1);
+        payload["secretKind"] = serde_json::json!("session");
+        assert!(validate_local_openai_payload(&payload.to_string()).is_err());
     }
 }

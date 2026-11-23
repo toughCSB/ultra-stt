@@ -96,8 +96,8 @@ impl TempStores {
     fn saved_recordings(&self) -> usize {
         self.archive
             .entries()
-            .map(|entries| entries.len())
-            .unwrap_or(0)
+            .expect("scenario recovery archive must be readable")
+            .len()
     }
 }
 
@@ -535,6 +535,29 @@ async fn a_dictation_types_the_transcript_and_returns_to_idle() {
         .unwrap();
     assert_eq!(notes[transcribing - 1], Note::Enter(false));
     assert_eq!(scenario.stores.history_texts().await, ["회의는 3시입니다."]);
+    let originals = scenario.stores.archive.entries().unwrap();
+    assert_eq!(originals.len(), 1);
+    assert!(originals[0].success);
+    assert_eq!(originals[0].status, "successful");
+    assert!(originals[0].expires_at.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successful_dictation_with_retention_off_keeps_no_original_audio() {
+    let scenario = Scenario::new();
+    scenario
+        .stores
+        .archive
+        .set_success_policy(crate::recording_archive::SuccessRecordingPolicy::Off)
+        .unwrap();
+    scenario.recognizers.will_hear("보관 없이 입력합니다.");
+    scenario.session.start().await.unwrap();
+    scenario.session.stop().await.unwrap();
+    assert_eq!(scenario.session.current_state(), PipelineState::Idle);
+    assert_eq!(
+        scenario.keyboard.typed(),
+        [("보관 없이 입력합니다.".to_string(), InsertionStrategy::Auto)]
+    );
     assert_eq!(scenario.stores.saved_recordings(), 0);
 }
 

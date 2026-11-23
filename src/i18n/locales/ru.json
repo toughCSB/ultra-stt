@@ -250,6 +250,9 @@
   "settings": {
     "engineSelection": "Choose Engine",
     "engine": {
+      "appLocalKeyNotice": "On Mac, this app stores the key in its own local file instead of Keychain. Owner-only permissions protect access; the file itself is not encrypted.",
+      "appLocalKeyUnavailable": "The app-local key file could not be read. Retry or explicitly save a new key to recover.",
+      "repairLocalKey": "Save a new key",
       "existingTitle": "Existing connections",
       "existingDescription": "Keep your current speech recognition route; choose desktop polish separately.",
       "openaiTitle": "Direct OpenAI API",
@@ -751,5 +754,63 @@
       "managedFallback": "Данные возможностей Cloud недоступны или устарели; используется безопасный лимит 30 секунд."
     }
   },
-  "providers": {}
+  "providers": {},
+  "successRecording": {
+    "pending": "Input outcome unconfirmed · temporary retention",
+    "archiveDescription": "Original audio stays on this device under the policy below. Esc cancellation discards it immediately; failed recordings take priority. The shared recovery budget is 20 recordings / 512 MB, with successful recordings removed first when full. Retry uses the current engine without AI processing or automatic insertion.",
+    "title": "Successful recording originals",
+    "day": "Latest 20 · up to 24 hours",
+    "hour": "Latest 5 · up to 1 hour",
+    "off": "Do not retain successful recordings",
+    "save": "Save retention policy",
+    "privacy": "Original audio is stored as local files separately from text history. Failed recordings have priority. Esc-cancelled audio is deleted immediately. No automatic re-upload or re-entry.",
+    "cleanup": "Expired originals are unavailable for retry and cleaned while the app runs. If the device or app is off, cleanup resumes at the next launch.",
+    "saved": "Retention policy saved",
+    "failed": "The retention policy or cleanup could not be completed.",
+    "reload": "Reload policy",
+    "confirmNotice": "Turn off retention and delete retained successful recordings? Failed and active recordings are not deleted by this action.",
+    "confirmOff": "Turn off and delete successful originals",
+    "cancel": "Cancel",
+    "successBadge": "Successful · original retained",
+    "expires": "Expires: {{date}}"
+  },
+  "micTest": {
+    "noSamples": "Аудиоданные не получены. Проверьте устройство ввода.",
+    "title": "Вход микрофона",
+    "hint": "Говорите с обычной громкостью. В течение трёх секунд измеряется только уровень звука.",
+    "start": "Проверить микрофон за 3 секунды",
+    "running": "Идёт проверка… говорите",
+    "signal": "Обнаружен звук.",
+    "quiet": "Сигнал очень слабый. Проверьте микрофон по умолчанию и выключатель звука.",
+    "busy": "Завершите диктовку, чтобы проверить микрофон.",
+    "error": "Не удалось проверить микрофон."
+  },
+  "apiUsage": {
+    "audioRow": "Observed audio usage: {{seconds}} seconds",
+    "tokensRow": "Observed tokens: {{input}} input / {{output}} output",
+    "notSaved": "Some current counters have not been saved on this device and may be lost when the app exits. Dictation is still available.",
+    "title": "API usage and estimated cost",
+    "scope": "Observed on this device only, not your account bill. CLI subscriptions and local Whisper are excluded. Missing usage or pricing is not counted as zero.",
+    "loading": "Loading usage…",
+    "unknown": "Unconfirmed",
+    "belowMinimum": "< US$0.000001",
+    "attempts": "API requests",
+    "subtotal": "Estimated cost of observed usage",
+    "partialSubtotal": "Estimated cost — priced requests only",
+    "unpriced": "{{count}} requests have unconfirmed usage or pricing.",
+    "empty": "No API requests have been recorded since this feature was enabled or reset.",
+    "stt": "Transcription",
+    "polish": "AI processing",
+    "row": "Observed usage: {{input}} input / {{output}} output tokens · {{seconds}} audio seconds",
+    "tier": "Requested tier: {{requested}} · Applied: {{applied}}",
+    "rowUncertain": "Unpriced: {{unknown}} · Errors: {{errors}}",
+    "pricingDate": "Rates checked {{date}}",
+    "source": "Official pricing",
+    "failed": "Usage could not be loaded or reset. Dictation is still available.",
+    "refresh": "Refresh",
+    "reset": "Reset device counters",
+    "resetNotice": "Reset usage counters on this device? This does not delete recordings or reset your provider bill.",
+    "confirmReset": "Confirm reset",
+    "cancel": "Cancel"
+  }
 }

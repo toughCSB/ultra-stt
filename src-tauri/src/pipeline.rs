@@ -1353,6 +1353,11 @@ impl AskWindows for TauriAskWindows {
 }
 
 impl PipelineHandle {
+    #[cfg(feature = "cursor-qa")]
+    pub(crate) fn qa_generation(&self) -> u64 {
+        self.session.current()
+    }
+
     pub fn new(
         app_handle: tauri::AppHandle,
         shared_client: reqwest::Client,
@@ -1925,6 +1930,31 @@ impl PipelineHandle {
                 return Err(error.into());
             }
         };
+        // Live typing may deliver text before stop(); establish the privacy bound first.
+        if options.live_typing {
+            let pending = journal
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .mark_pending_output();
+            if let Err(error) = pending {
+                if let Err(cleanup_error) = journal
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .discard()
+                {
+                    tracing::error!("Could not discard unstarted live recording: {cleanup_error}");
+                }
+                self.abort();
+                self.events.send(
+                    "pipeline:error",
+                    crate::error::AppError::Config(format!(
+                        "Recording privacy marker unavailable: {error}"
+                    ))
+                    .to_user_error(),
+                );
+                return Err(error.into());
+            }
+        }
         let stt_control = SttTaskControl {
             id: session_id,
             done: Arc::new(Notify::new()),
@@ -2302,6 +2332,12 @@ impl PipelineHandle {
         } {
             Some(text) => text,
             None => {
+                #[cfg(feature = "cursor-qa")]
+                crate::cursor_qa::stage(
+                    generation,
+                    crate::cursor_qa::Stage::PathSkipped,
+                    Some("no_speech"),
+                );
                 if let Some(control) = &stt_control {
                     self.clear_stt_session(control.id);
                 }
@@ -2310,6 +2346,20 @@ impl PipelineHandle {
         };
         let voice_intent =
             route_pipeline_voice_intent(voice_mode, &raw_text, selected_text.as_deref(), &config);
+        #[cfg(feature = "cursor-qa")]
+        if live_typing
+            || voice_mode != crate::voice_intent::VoiceMode::Dictate
+            || voice_intent.kind != crate::voice_intent::VoiceIntentKind::DictateInsert
+            || selected_text.is_some()
+        {
+            crate::cursor_qa::stage(
+                generation,
+                crate::cursor_qa::Stage::PathSkipped,
+                Some("non_batch_dictation"),
+            );
+        } else {
+            crate::cursor_qa::stage(generation, crate::cursor_qa::Stage::SttComplete, None);
+        }
         if let Some(control) = &stt_control {
             let original = control
                 .raw_transcript
@@ -2354,6 +2404,26 @@ impl PipelineHandle {
                 "macOS Accessibility permission is not granted; enable Ultra STT in System Settings > Privacy & Security > Accessibility to type into the focused app."
             );
         }
+        // Establish a durable uncertain-output bound before external insertion/copy.
+        if let Some(control) = &stt_control {
+            if let Err(error) = control
+                .journal
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .mark_pending_output()
+            {
+                self.clear_stt_session(control.id);
+                self.set_state(PipelineState::Idle);
+                self.events.send(
+                    "pipeline:error",
+                    crate::error::AppError::Config(format!(
+                        "Recording privacy marker unavailable: {error}"
+                    ))
+                    .to_user_error(),
+                );
+                return Err(error.into());
+            }
+        }
         // ── Phase 2: LLM polish + output ───────────────────────────────
         let polish_outcome = if live_typing {
             tokio::select! {
@@ -2383,6 +2453,22 @@ impl PipelineHandle {
         };
         if !self.session.is_live(generation) {
             return Ok(());
+        }
+        let confirmed_output = matches!(
+            polish_outcome.history_output_status.as_deref(),
+            Some("inserted" | "copied")
+        );
+        if !confirmed_output {
+            if let Some(control) = &stt_control {
+                if let Err(error) = control
+                    .journal
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clear_pending_failed()
+                {
+                    tracing::error!("Could not preserve failed recording status: {error}");
+                }
+            }
         }
         let final_text = polish_outcome.final_text;
         let llm_elapsed = polish_outcome.llm_elapsed;
@@ -2437,10 +2523,6 @@ impl PipelineHandle {
                     .clone()
             })
             .unwrap_or_else(|| raw_text.clone());
-        let confirmed_output = matches!(
-            polish_outcome.history_output_status.as_deref(),
-            Some("inserted" | "copied")
-        );
         self.save_history(
             &history_raw,
             &final_text,
@@ -2456,13 +2538,17 @@ impl PipelineHandle {
 
         if let Some(control) = &stt_control {
             if confirmed_output {
-                if let Err(error) = control
+                let mut journal = control
                     .journal
                     .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .discard()
-                {
-                    tracing::error!("Could not clean completed recording backup: {error}");
+                    .unwrap_or_else(|error| error.into_inner());
+                let result = if self.session.is_live(generation) {
+                    journal.mark_success()
+                } else {
+                    journal.discard()
+                };
+                if let Err(error) = result {
+                    tracing::error!("Could not retain completed recording securely: {error}");
                 }
             }
             self.clear_stt_session(control.id);
@@ -2565,6 +2651,12 @@ impl PipelineHandle {
             voice_intent.kind,
             selected_text.as_deref(),
         ) {
+            #[cfg(feature = "cursor-qa")]
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PolishSkipped,
+                Some("remote_final"),
+            );
             let output_result = self
                 .output_text(
                     raw_text,
@@ -2594,6 +2686,12 @@ impl PipelineHandle {
         let provider_plan =
             crate::voice_intent::plan_voice_provider_work(voice_mode, raw_text, &voice_intent);
         let Some(provider_text) = provider_plan.provider_input.as_deref() else {
+            #[cfg(feature = "cursor-qa")]
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PathSkipped,
+                Some("no_provider_input"),
+            );
             let message = "Search must bypass the language model and use the safe search executor.";
             self.events.send(
                 "pipeline:error",
@@ -2632,6 +2730,12 @@ impl PipelineHandle {
             if selected_text_command_requires_llm(selected_text.as_deref())
                 || voice_intent_requires_generated_output(voice_intent.kind)
             {
+                #[cfg(feature = "cursor-qa")]
+                crate::cursor_qa::stage(
+                    session_generation,
+                    crate::cursor_qa::Stage::PathSkipped,
+                    Some("llm_required_unavailable"),
+                );
                 let message = if !config.polish_enabled {
                     "This voice command needs AI polish. Enable AI polish before drafting, translating, or editing."
                 } else {
@@ -2657,6 +2761,12 @@ impl PipelineHandle {
             }
 
             // No polishing — output raw text directly
+            #[cfg(feature = "cursor-qa")]
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PolishSkipped,
+                Some("disabled_or_unavailable"),
+            );
             let output_result = self
                 .output_text(
                     provider_text,
@@ -2718,6 +2828,14 @@ impl PipelineHandle {
                 expected_target_label: app_ctx.profile.app_label.clone(),
             })
         });
+        #[cfg(feature = "cursor-qa")]
+        if streaming_worker.is_some() {
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PathSkipped,
+                Some("streaming_llm"),
+            );
+        }
         let streaming_sender = streaming_worker
             .as_ref()
             .map(|worker| worker.sender.clone());
@@ -2777,6 +2895,21 @@ impl PipelineHandle {
         };
         if !self.session.is_live(session_generation) {
             return PolishTextOutcome::normal(String::new(), llm_start.elapsed());
+        }
+
+        #[cfg(feature = "cursor-qa")]
+        if polish_result.is_ok() {
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PolishComplete,
+                None,
+            );
+        } else {
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PathSkipped,
+                Some("polish_error"),
+            );
         }
 
         let polish_outcome = match polish_result {
@@ -3648,6 +3781,12 @@ impl PipelineHandle {
         {
             Ok(outcome) => outcome,
             Err(e) => {
+                #[cfg(feature = "cursor-qa")]
+                crate::cursor_qa::stage(
+                    session_generation,
+                    crate::cursor_qa::Stage::PathSkipped,
+                    Some("output_error"),
+                );
                 self.retain_recovery(
                     text,
                     app_name,
@@ -3675,6 +3814,22 @@ impl PipelineHandle {
             output_outcome.insert_result.chars_inserted
         );
         let insert_result = output_outcome.insert_result.clone();
+        #[cfg(feature = "cursor-qa")]
+        if insert_result.status == output::InsertStatus::Inserted
+            && insert_result.chars_inserted > 0
+        {
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::OutputComplete,
+                None,
+            );
+        } else {
+            crate::cursor_qa::stage(
+                session_generation,
+                crate::cursor_qa::Stage::PathSkipped,
+                Some("output_not_inserted"),
+            );
+        }
         if let Some(reason) = crate::recovery::reason_for_result(
             &insert_result,
             configured_strategy == output::InsertionStrategy::ClipboardCopyOnly,

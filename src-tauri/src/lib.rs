@@ -1,9 +1,12 @@
+pub mod api_usage;
 pub mod app_detector;
 pub mod audio;
 mod autostart;
 mod capsule_window;
 pub mod commands;
 pub mod credentials;
+#[cfg(feature = "cursor-qa")]
+mod cursor_qa;
 mod dictation_session;
 pub mod dictionary_io;
 mod engine_profile;
@@ -17,6 +20,8 @@ pub mod local_process;
 mod macos_capsule;
 #[cfg(target_os = "macos")]
 mod macos_diagnostics;
+#[cfg(target_os = "macos")]
+mod macos_openai_key;
 #[cfg(target_os = "macos")]
 mod macos_selection;
 pub mod native_hotkey;
@@ -218,6 +223,10 @@ fn should_preserve_auxiliary_window_on_close(label: &str) -> bool {
     label == "ask"
 }
 
+fn should_hide_main_window_on_close(close_to_tray: bool) -> bool {
+    cfg!(target_os = "macos") || close_to_tray
+}
+
 fn attach_ask_window_close_handler(handle: &tauri::AppHandle, ask_window: &tauri::WebviewWindow) {
     let handle = handle.clone();
     ask_window.on_window_event(move |event| {
@@ -306,6 +315,15 @@ mod tests {
     fn text_mentions(text: &str, keywords: &[&str]) -> bool {
         let normalized = text.to_ascii_lowercase();
         keywords.iter().any(|keyword| normalized.contains(keyword))
+    }
+
+    #[test]
+    fn main_window_close_keeps_background_app_on_macos() {
+        assert!(should_hide_main_window_on_close(true));
+        assert_eq!(
+            should_hide_main_window_on_close(false),
+            cfg!(target_os = "macos")
+        );
     }
 
     #[test]
@@ -1026,11 +1044,30 @@ pub fn run() {
             {
                 return Err(anyhow::anyhow!("ULTRA_STT_DATA_DIR must be absolute").into());
             }
-            let data_dir = storage::profile_data_dir(app.path().app_data_dir()?);
+            let default_data_dir = app.path().app_data_dir()?;
+            let data_dir = storage::profile_data_dir(default_data_dir.clone());
             std::fs::create_dir_all(&data_dir)?;
-            app.manage(recording_archive::RecordingArchive::new(
-                data_dir.join("recording-recovery"),
-            ));
+            #[cfg(feature = "cursor-qa")]
+            cursor_qa::initialize(&data_dir, &default_data_dir);
+            #[cfg(target_os = "macos")]
+            if let Err(error) = macos_openai_key::initialize(data_dir.join("private-credentials")) {
+                tracing::warn!("App-local OpenAI key storage unavailable: {error}");
+            }
+            if api_usage::initialize(data_dir.clone()).is_err() {
+                tracing::warn!("API usage accounting is unavailable; dictation remains enabled");
+            }
+            let recording_archives =
+                recording_archive::RecordingArchive::new(data_dir.join("recording-recovery"));
+            let archive_maintenance = recording_archives.clone();
+            app.manage(recording_archives);
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    if archive_maintenance.cleanup().is_err() {
+                        tracing::warn!("Recording archive maintenance could not finish");
+                    }
+                }
+            });
             let db_path = data_dir.join("opentypeless.db");
 
             // Initialize stores
@@ -1245,7 +1282,7 @@ pub fn run() {
                             .0
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());
-                        if close_to_tray {
+                        if should_hide_main_window_on_close(close_to_tray) {
                             api.prevent_close();
                             // Save window state before hiding (skip if minimized)
                             if let Some(w) = handle.get_webview_window("main") {
@@ -1345,6 +1382,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             recovery::get_recovery_entries,
             recording_archive::list_recording_archives,
+            recording_archive::get_success_recording_policy,
+            recording_archive::set_success_recording_policy,
             recording_archive::retry_recording_archive,
             recording_archive::delete_recording_archive,
             recording_archive::copy_recording_transcript,
@@ -1393,6 +1432,8 @@ pub fn run() {
             commands::stt::clear_managed_stt_capability,
             commands::stt::test_stt_connection,
             commands::engine::test_engine_setup,
+            commands::api_usage::get_api_usage_summary,
+            commands::api_usage::reset_api_usage,
             commands::llm::test_llm_connection,
             commands::llm::bench_llm_connection,
             commands::llm::get_llm_model_capability,
@@ -1422,6 +1463,7 @@ pub fn run() {
             commands::misc::get_platform_capabilities,
             commands::misc::get_hotkey_registration_error,
             commands::misc::get_hotkey_status,
+            commands::mic_test::test_microphone_input,
             commands::misc::get_system_diagnostics,
             commands::config::set_auto_start,
             commands::config::set_capsule_auto_hide,

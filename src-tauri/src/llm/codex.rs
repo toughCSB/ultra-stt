@@ -111,32 +111,77 @@ fn selected_home() -> Result<Option<PathBuf>, AppError> {
     Ok(Some(home))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_codex_candidates(
+    user_home: Option<&Path>,
+    managed_root: Option<&Path>,
+    arm64: bool,
+) -> Vec<(PathBuf, PathBuf)> {
+    let triple = if arm64 {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-apple-darwin"
+    };
+    let package = if arm64 {
+        "codex-darwin-arm64"
+    } else {
+        "codex-darwin-x64"
+    };
+    let roots = managed_root
+        .filter(|path| path.is_absolute())
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(user_home.map(|path| path.join(".local/lib/node_modules/@openai/codex")))
+        .chain([
+            PathBuf::from("/opt/homebrew/lib/node_modules/@openai/codex"),
+            PathBuf::from("/usr/local/lib/node_modules/@openai/codex"),
+        ]);
+    roots
+        .flat_map(|root| {
+            [
+                root.join(format!(
+                    "node_modules/@openai/{package}/vendor/{triple}/bin/codex"
+                )),
+                root.join(format!("vendor/{triple}/bin/codex")),
+            ]
+            .into_iter()
+            .map(move |exe| (root.clone(), exe))
+        })
+        .collect()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_native_macos_executable(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0; 4];
+    file.read_exact(&mut magic).is_ok()
+        && matches!(
+            magic,
+            [0xcf, 0xfa, 0xed, 0xfe]
+                | [0xfe, 0xed, 0xfa, 0xcf]
+                | [0xca, 0xfe, 0xba, 0xbe]
+                | [0xbe, 0xba, 0xfe, 0xca]
+        )
+}
+
 fn spawn(args: &[&str], limits: Limits, home: Option<&Path>) -> Result<LocalProcess, AppError> {
     #[cfg(target_os = "macos")]
     let (package_root, exe, cwd) = {
-        let package_root = PathBuf::from("/opt/homebrew/lib/node_modules/@openai/codex");
-        let triple = if cfg!(target_arch = "aarch64") {
-            "aarch64-apple-darwin"
-        } else {
-            "x86_64-apple-darwin"
-        };
-        let package = if cfg!(target_arch = "aarch64") {
-            "codex-darwin-arm64"
-        } else {
-            "codex-darwin-x64"
-        };
-        let candidates = [
-            package_root.join(format!(
-                "node_modules/@openai/{package}/vendor/{triple}/bin/codex"
-            )),
-            package_root.join(format!("vendor/{triple}/bin/codex")),
-        ];
-        let exe = candidates
-            .into_iter()
-            .find(|path| path.is_file())
-            .ok_or_else(|| {
-                AppError::Config("Existing native macOS Codex executable is unavailable".into())
-            })?;
+        let user_home = std::env::var_os("HOME").map(PathBuf::from);
+        let managed_root = std::env::var_os("CODEX_MANAGED_PACKAGE_ROOT").map(PathBuf::from);
+        let (package_root, exe) = macos_codex_candidates(
+            user_home.as_deref(),
+            managed_root.as_deref(),
+            cfg!(target_arch = "aarch64"),
+        )
+        .into_iter()
+        .find(|(_, exe)| is_native_macos_executable(exe))
+        .ok_or_else(|| {
+            AppError::Config("Existing native macOS Codex executable is unavailable".into())
+        })?;
         let data = std::env::var_os("ULTRA_STT_DATA_DIR")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -515,6 +560,51 @@ impl LlmProvider for CodexProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_codex_lookup_includes_current_user_npm_and_both_native_layouts() {
+        let user_home = std::env::temp_dir().join("ultra-stt-codex-home");
+        let candidates = macos_codex_candidates(Some(&user_home), None, true);
+        let root = user_home.join(".local/lib/node_modules/@openai/codex");
+        assert!(candidates.contains(&(
+            root.clone(),
+            root.join(
+                "node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+            )
+        )));
+        assert!(candidates.contains(&(
+            root.clone(),
+            root.join("vendor/aarch64-apple-darwin/bin/codex")
+        )));
+        assert!(macos_codex_candidates(None, None, false)
+            .iter()
+            .all(|(_, exe)| exe.to_string_lossy().contains("x86_64-apple-darwin")));
+        assert!(
+            !macos_codex_candidates(None, Some(Path::new("relative/package")), true)
+                .iter()
+                .any(|(root, _)| root == Path::new("relative/package"))
+        );
+    }
+
+    #[test]
+    fn macos_codex_lookup_rejects_script_shims_and_accepts_native_executables() {
+        let path = std::env::temp_dir().join(format!("ultra-stt-codex-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
+        assert!(!is_native_macos_executable(&path));
+        std::fs::write(&path, [0xcf, 0xfa, 0xed, 0xfe]).unwrap();
+        assert!(is_native_macos_executable(&path));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "Uses the existing ChatGPT subscription for a fixed connection probe"]
+    async fn macos_current_user_codex_connection() {
+        let response = run_text_with_effort("gpt-6-luna", "Return only OK.", ReasoningEffort::Low)
+            .await
+            .unwrap();
+        assert_eq!(response.trim(), "OK");
+    }
 
     #[cfg(not(target_os = "macos"))]
     #[test]

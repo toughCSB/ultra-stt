@@ -1,3 +1,4 @@
+pub mod api_usage;
 pub mod app_mappings;
 pub mod ask;
 pub mod backup;
@@ -7,6 +8,7 @@ pub mod dictionary;
 pub mod engine;
 pub mod history;
 pub mod llm;
+pub mod mic_test;
 pub mod misc;
 pub mod stt;
 pub mod translation;

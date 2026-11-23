@@ -1,8 +1,45 @@
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::Sample;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
+
+static CAPTURE_IN_USE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug)]
+pub(crate) struct CaptureBusy;
+
+impl std::fmt::Display for CaptureBusy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Microphone is busy")
+    }
+}
+
+impl std::error::Error for CaptureBusy {}
+
+struct CaptureSlot<'a>(&'a AtomicBool);
+
+impl<'a> CaptureSlot<'a> {
+    fn acquire(in_use: &'a AtomicBool) -> Result<Self> {
+        in_use
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| CaptureBusy)?;
+        Ok(Self(in_use))
+    }
+}
+
+impl Drop for CaptureSlot<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CaptureDeviceInfo {
+    pub device_name: Option<String>,
+    pub sample_rate: u32,
+}
 
 struct CaptureStartupNotifier {
     sender: Option<
@@ -36,6 +73,23 @@ impl CaptureStartupNotifier {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(Err(message));
         }
+    }
+}
+
+/// Publishes the device selected by CPAL before reporting that capture is ready.
+struct CaptureStartup<'a> {
+    notifier: &'a mut CaptureStartupNotifier,
+    device_info: Arc<Mutex<Option<CaptureDeviceInfo>>>,
+}
+
+impl CaptureStartup<'_> {
+    fn ready(
+        &mut self,
+        info: CaptureDeviceInfo,
+        ready_at: crate::recording_deadline::CaptureReadyAt,
+    ) {
+        *self.device_info.lock().unwrap_or_else(|e| e.into_inner()) = Some(info);
+        self.notifier.ready(ready_at);
     }
 }
 
@@ -93,41 +147,54 @@ pub struct AudioCaptureHandle {
     volume: Arc<Mutex<f32>>,
     state: Arc<Mutex<CaptureState>>,
     runtime_error: Arc<Mutex<Option<String>>>,
+    device_info: Arc<Mutex<Option<CaptureDeviceInfo>>>,
 }
 
 impl AudioCaptureHandle {
     /// Start audio capture on a dedicated thread. Returns a handle and a receiver for audio chunks.
     pub fn start(config: AudioConfig) -> Result<(Self, mpsc::Receiver<Vec<u8>>)> {
+        let capture_slot = CaptureSlot::acquire(&CAPTURE_IN_USE)?;
         let (audio_tx, audio_rx) = mpsc::channel::<Vec<u8>>(audio_channel_capacity(&config));
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let volume = Arc::new(Mutex::new(0.0f32));
         let state = Arc::new(Mutex::new(initial_capture_state()));
         let runtime_error = Arc::new(Mutex::new(None));
+        let device_info = Arc::new(Mutex::new(None));
         let (mut startup_notifier, startup_waiter) = capture_startup_channel();
 
         let vol_clone = volume.clone();
         let state_clone = state.clone();
         let failed_state = state.clone();
         let capture_error = runtime_error.clone();
+        let capture_device_info = device_info.clone();
 
         // Audio capture must run on a dedicated OS thread because cpal::Stream is !Send
         std::thread::spawn(move || {
-            if let Err(e) = run_capture(
-                config,
-                audio_tx,
-                stop_rx,
-                vol_clone,
-                state_clone,
-                capture_error.clone(),
-                &mut startup_notifier,
-            ) {
+            let result = {
+                let _capture_slot = capture_slot;
+                run_capture(
+                    config,
+                    audio_tx,
+                    stop_rx,
+                    vol_clone,
+                    state_clone,
+                    capture_error.clone(),
+                    CaptureStartup {
+                        notifier: &mut startup_notifier,
+                        device_info: capture_device_info,
+                    },
+                )
+            };
+            // A failed readiness notification must not race a retry to acquire the slot.
+            if let Err(e) = result {
+                let message = e.to_string();
                 *failed_state
                     .lock()
                     .unwrap_or_else(|error| error.into_inner()) = CaptureState::Idle;
-                startup_notifier.failed(e.to_string());
                 *capture_error
                     .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(e.to_string());
+                    .unwrap_or_else(|error| error.into_inner()) = Some(message.clone());
+                startup_notifier.failed(message);
                 tracing::error!("Audio capture thread error: {}", e);
             }
         });
@@ -139,6 +206,7 @@ impl AudioCaptureHandle {
                 volume,
                 state,
                 runtime_error,
+                device_info,
             },
             audio_rx,
         ))
@@ -172,6 +240,13 @@ impl AudioCaptureHandle {
 
     pub fn runtime_error(&self) -> Option<String> {
         self.runtime_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn device_info(&self) -> Option<CaptureDeviceInfo> {
+        self.device_info
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone()
@@ -354,7 +429,7 @@ fn run_capture(
     volume: Arc<Mutex<f32>>,
     state: Arc<Mutex<CaptureState>>,
     runtime_error: Arc<Mutex<Option<String>>>,
-    startup_notifier: &mut CaptureStartupNotifier,
+    mut startup: CaptureStartup<'_>,
 ) -> Result<()> {
     super::permission::ensure_authorized()?;
     if !matches!(
@@ -368,10 +443,11 @@ fn run_capture(
         .default_input_device()
         .ok_or_else(|| anyhow::anyhow!("No input device available"))?;
 
-    let device_description = device
+    let device_name = device
         .description()
-        .map(|description| description.name().to_string())
-        .unwrap_or_else(|_| "Default microphone".to_string());
+        .ok()
+        .map(|description| description.name().to_string());
+    let device_description = device_name.as_deref().unwrap_or("Default microphone");
     tracing::info!("Using input device: {}", device_description);
 
     // Use the device's default config instead of forcing 16kHz mono
@@ -464,7 +540,13 @@ fn run_capture(
     stream.play()?;
     let capture_ready_at = crate::recording_deadline::CaptureReadyAt::now();
     *state.lock().unwrap_or_else(|e| e.into_inner()) = CaptureState::Recording;
-    startup_notifier.ready(capture_ready_at);
+    startup.ready(
+        CaptureDeviceInfo {
+            device_name,
+            sample_rate: device_sample_rate,
+        },
+        capture_ready_at,
+    );
     tracing::info!(
         "Audio capture started (device: {}Hz {}ch -> target: {}Hz {}ch)",
         device_sample_rate,
@@ -488,6 +570,24 @@ fn run_capture(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn capture_slot_excludes_overlap_and_releases_after_failed_start() {
+        let in_use = AtomicBool::new(false);
+        let held = CaptureSlot::acquire(&in_use).unwrap();
+        std::thread::scope(|scope| {
+            let contender = scope.spawn(|| CaptureSlot::acquire(&in_use).is_err());
+            assert!(contender.join().unwrap());
+        });
+        drop(held);
+        let failed_start = || -> Result<()> {
+            let _slot = CaptureSlot::acquire(&in_use)?;
+            anyhow::bail!("simulated startup failure")
+        };
+        assert!(failed_start().is_err());
+        assert!(!in_use.load(Ordering::Acquire));
+        let _retry = CaptureSlot::acquire(&in_use).unwrap();
+    }
 
     #[test]
     fn capture_does_not_report_recording_before_the_backend_is_ready() {

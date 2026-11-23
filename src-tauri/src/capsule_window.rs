@@ -423,13 +423,31 @@ mod macos_target_display {
 
     impl OwnedCf {
         fn new(value: *const c_void) -> Option<Self> {
-            (!value.is_null()).then_some(Self(value))
+            (!value.is_null()).then(|| Self(value))
         }
     }
 
     impl Drop for OwnedCf {
         fn drop(&mut self) {
             unsafe { CFRelease(self.0) };
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn unavailable_accessibility_value_does_not_release_null() {
+            assert!(OwnedCf::new(std::ptr::null()).is_none());
+        }
+
+        #[test]
+        fn owned_core_foundation_value_releases_normally() {
+            let value = unsafe {
+                CFStringCreateWithCString(std::ptr::null(), c"Ultra STT".as_ptr(), 0x08000100)
+            };
+            assert!(OwnedCf::new(value).is_some());
         }
     }
 
