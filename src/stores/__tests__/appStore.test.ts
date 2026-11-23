@@ -54,6 +54,7 @@ describe('appStore', () => {
   describe('config', () => {
     it('has sensible defaults', () => {
       const { config } = getState()
+      expect(config.engine_mode).toBe('openai')
       const isMac =
         typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC')
       const isWindows =
@@ -377,6 +378,12 @@ describe('appStore', () => {
       getState().resetConfig()
       expect(getState().config.theme).toBe('system')
       expect(getState().config.polish_enabled).toBe(true)
+    })
+
+    it('resetConfig restores a saved legacy engine choice', () => {
+      getState().setSavedConfig({ ...getState().config, engine_mode: 'existing' })
+      getState().resetConfig()
+      expect(getState().config.engine_mode).toBe('existing')
     })
 
     it('resetConfig is a no-op when savedConfig is null', () => {

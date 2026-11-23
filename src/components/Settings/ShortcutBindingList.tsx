@@ -71,6 +71,7 @@ export function HotkeyRecorder({
   )
 
   const cancelRecording = useCallback(() => {
+    if (!recordingRef.current) return
     clearTimer()
     recordingRef.current = false
     setRecording(false)
@@ -215,14 +216,21 @@ export function HotkeyRecorder({
 
   useEffect(() => {
     if (!recording) return
+    const cancelWhenHidden = () => {
+      if (document.hidden) cancelRecording()
+    }
+    window.addEventListener('blur', cancelRecording)
+    document.addEventListener('visibilitychange', cancelWhenHidden)
     window.addEventListener('keydown', handleKeyDown, true)
     window.addEventListener('keyup', handleKeyUp, true)
     return () => {
+      window.removeEventListener('blur', cancelRecording)
+      document.removeEventListener('visibilitychange', cancelWhenHidden)
       window.removeEventListener('keydown', handleKeyDown, true)
       window.removeEventListener('keyup', handleKeyUp, true)
       clearTimer()
     }
-  }, [clearTimer, handleKeyDown, handleKeyUp, recording])
+  }, [cancelRecording, clearTimer, handleKeyDown, handleKeyUp, recording])
 
   const handleClick = () => {
     if (disabled) return

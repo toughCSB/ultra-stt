@@ -21,10 +21,15 @@ describe('createBackupSettings', () => {
 
   it('round-trips the engine mode while rejecting unknown backup values', () => {
     const current = useAppStore.getState().config
+    expect(current.engine_mode).toBe('openai')
     const openai = { ...current, engine_mode: 'openai' as const }
     expect(createBackupSettings(openai).engine_mode).toBe('openai')
     expect(mergeBackupSettings(current, { engine_mode: 'openai' }).engine_mode).toBe('openai')
-    expect(mergeBackupSettings(current, { engine_mode: 'other' }).engine_mode).toBe('existing')
+    expect(mergeBackupSettings(current, { engine_mode: 'existing' }).engine_mode).toBe('existing')
+    expect(mergeBackupSettings(current, { engine_mode: 'other' }).engine_mode).toBe('openai')
+    expect(mergeBackupSettings(current, { stt_provider: 'custom-whisper' }).engine_mode).toBe(
+      'existing',
+    )
   })
 
   it('uses an explicit allow list and keeps only sync-safe family scene assignments', () => {

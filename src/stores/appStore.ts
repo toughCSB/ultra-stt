@@ -828,7 +828,7 @@ function syncHotkeyConfig(previous: AppConfig, partial: Partial<AppConfig>): App
 }
 
 const defaultConfig: AppConfig = {
-  engine_mode: 'existing',
+  engine_mode: 'openai',
   desktop_polish_model: 'gpt-6-luna',
   stt_provider: 'glm-asr',
   stt_api_key: '',

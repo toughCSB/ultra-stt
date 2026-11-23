@@ -24,6 +24,8 @@ use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 
 pub const HOTKEY_SUPERVISOR_RETRY_DELAY_SECS: u64 = 3;
 pub const HOTKEY_SUPERVISOR_FAST_RETRY_LIMIT: u8 = 3;
+pub(crate) const PRIMARY_REGISTRATION_ERROR: &str =
+    "dictation hotkey at index 0 failed to register: ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeySupervisorState {
@@ -47,6 +49,24 @@ struct HotkeySupervisorInner {
     state: HotkeySupervisorState,
     retry_attempts: u8,
     last_error: Option<String>,
+}
+
+impl HotkeySupervisorInner {
+    fn retry_delay(&self) -> Option<Duration> {
+        if self.state != HotkeySupervisorState::Failed {
+            return None;
+        }
+        if self.retry_attempts <= HOTKEY_SUPERVISOR_FAST_RETRY_LIMIT {
+            return Some(Duration::from_secs(HOTKEY_SUPERVISOR_RETRY_DELAY_SECS));
+        }
+        // An application can reserve the primary shortcut for its entire lifetime.
+        // Keep trying that OS registration after the other app has had time to exit.
+        // Native permission failures and invalid bindings still stop after fast retries.
+        self.last_error
+            .as_deref()
+            .filter(|message| message.starts_with(PRIMARY_REGISTRATION_ERROR))
+            .map(|_| Duration::from_secs(60))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -82,11 +102,7 @@ impl HotkeySupervisor {
 
     pub fn begin_retry_registration_attempt(&self) -> Option<u64> {
         let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.state != HotkeySupervisorState::Failed
-            || guard.retry_attempts > HOTKEY_SUPERVISOR_FAST_RETRY_LIMIT
-        {
-            return None;
-        }
+        guard.retry_delay()?;
         guard.state = HotkeySupervisorState::Starting;
         Some(guard.generation)
     }
@@ -157,13 +173,7 @@ impl HotkeySupervisor {
 
     pub fn next_retry_delay(&self) -> Option<Duration> {
         let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.state == HotkeySupervisorState::Failed
-            && guard.retry_attempts <= HOTKEY_SUPERVISOR_FAST_RETRY_LIMIT
-        {
-            Some(Duration::from_secs(HOTKEY_SUPERVISOR_RETRY_DELAY_SECS))
-        } else {
-            None
-        }
+        guard.retry_delay()
     }
 }
 
@@ -2024,6 +2034,23 @@ mod tests {
             HOTKEY_SUPERVISOR_FAST_RETRY_LIMIT + 1
         );
         assert_eq!(supervisor.next_retry_delay(), None);
+    }
+
+    #[test]
+    fn temporarily_occupied_primary_shortcut_recovers_after_fast_retries() {
+        let supervisor = HotkeySupervisor::default();
+        for _ in 0..=HOTKEY_SUPERVISOR_FAST_RETRY_LIMIT {
+            let generation = supervisor.begin_registration_attempt();
+            supervisor.record_registration_failure(
+                generation,
+                "dictation hotkey at index 0 failed to register: already registered".into(),
+            );
+        }
+        assert!(supervisor.next_retry_delay().unwrap() > Duration::from_secs(3));
+        let retry = supervisor.begin_retry_registration_attempt().unwrap();
+        supervisor.record_registration_success(retry);
+        assert_eq!(supervisor.next_retry_delay(), None);
+        assert!(supervisor.begin_retry_registration_attempt().is_none());
     }
 
     #[test]

@@ -194,6 +194,10 @@ fn register_planned_shortcuts(
         app.global_shortcut()
             .register(registered.shortcut)
             .map_err(|error| {
+                if registered.role == crate::hotkey::HotkeyRole::Dictation && registered.index == 0
+                {
+                    return format!("{}{error}", crate::hotkey::PRIMARY_REGISTRATION_ERROR);
+                }
                 format!(
                     "{} hotkey at index {} failed to register: {error}",
                     registered.role.as_str(),

@@ -782,8 +782,7 @@ mod tests {
     fn custom_whisper_uses_the_shared_key_field_when_the_custom_one_is_empty() {
         // The key can land in either field depending on which box the user typed
         // it into, and on macOS the custom field is often the one left empty.
-        let mut config = AppConfig::new_install_default();
-        config.stt_provider = crate::stt::config::CUSTOM_WHISPER_PROVIDER.to_string();
+        let mut config = AppConfig::new_ultra_local_profile();
         config.stt_custom_api_key = String::new();
         config.stt_api_key = "shared-token".to_string();
 
@@ -795,8 +794,7 @@ mod tests {
 
     #[test]
     fn custom_whisper_prefers_its_own_key_field() {
-        let mut config = AppConfig::new_install_default();
-        config.stt_provider = crate::stt::config::CUSTOM_WHISPER_PROVIDER.to_string();
+        let mut config = AppConfig::new_ultra_local_profile();
         config.stt_custom_api_key = "custom-token".to_string();
         config.stt_api_key = "shared-token".to_string();
 

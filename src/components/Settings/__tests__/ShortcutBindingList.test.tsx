@@ -53,6 +53,27 @@ describe('ShortcutBindingList', () => {
     expect(screen.queryByRole('button', { name: /Move shortcut/ })).not.toBeInTheDocument()
   })
 
+  it('resumes the saved shortcut when the user switches to another app during capture', () => {
+    const onChange = vi.fn()
+    render(
+      <ShortcutBindingList
+        role="dictation"
+        label="Dictate"
+        bindings={[ctrlSlash]}
+        otherBindings={[]}
+        required
+        specialOptions={[]}
+        onChange={onChange}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Ctrl+/' }))
+    fireEvent.keyDown(window, { key: 'F8', code: 'F8' })
+    fireEvent(window, new Event('blur'))
+    expect(tauri.resumeHotkey).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Ctrl+/' })).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('starts capture immediately and provides an explicit cancel action', () => {
     render(
       <ShortcutBindingList

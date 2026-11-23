@@ -258,6 +258,8 @@ export function mergeBackupSettings(current: AppConfig, backup: unknown): AppCon
   if (!isRecord(backup)) return current
 
   const next = { ...current }
+  // Backups created before engine selection represent the existing profile.
+  if (!Object.prototype.hasOwnProperty.call(backup, 'engine_mode')) next.engine_mode = 'existing'
   const writable = next as unknown as Record<string, unknown>
   for (const key of SAFE_SCALAR_KEYS) {
     const incoming = backup[key]

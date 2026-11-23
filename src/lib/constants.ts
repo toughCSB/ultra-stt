@@ -1,3 +1,4 @@
+import { version as packageVersion } from '../../package.json'
 import type { LlmProvider, SttProvider } from '../stores/appStore'
 
 // App metadata
@@ -15,7 +16,7 @@ export const UI_LANGUAGES = [
 ] as const
 
 export const APP_NAME = 'Ultra STT'
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? 'v1.1.61'
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? `v${packageVersion}`
 export const CLIENT_VERSION_HEADER = 'X-OpenTypeless-Version'
 export const APP_VERSION_HEADER_VALUE = APP_VERSION.replace(/^v/i, '')
 export const APP_REPO_URL = 'https://github.com/toughCSB/ultra-stt'

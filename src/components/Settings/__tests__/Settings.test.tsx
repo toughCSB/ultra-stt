@@ -189,7 +189,13 @@ vi.mock('../../../lib/tauri', () => ({
   testSttConnection: vi.fn().mockResolvedValue(true),
   testLlmConnection: vi.fn().mockResolvedValue(true),
   readCredential: vi.fn().mockResolvedValue(null),
+  getCredentialStatus: vi.fn().mockResolvedValue({
+    hasSecret: false,
+    storage: 'os-vault',
+  }),
   setCredential: vi.fn().mockResolvedValue(undefined),
+  getApiUsageSummary: vi.fn().mockResolvedValue({ rows: [], rateCatalogStatus: '2026-11-17' }),
+  resetApiUsage: vi.fn().mockResolvedValue({ rows: [], rateCatalogStatus: '2026-11-17' }),
   fetchLlmModels: vi.fn().mockResolvedValue(['gpt-4o', 'gpt-3.5-turbo']),
   getLlmModelCapability: vi.fn().mockResolvedValue('unknown'),
   addDictionaryEntry: vi.fn().mockResolvedValue(undefined),

@@ -105,6 +105,7 @@ describe('HomePage recent history activity', () => {
     useAppStore.setState((state) => ({
       config: {
         ...state.config,
+        engine_mode: 'existing',
         stt_provider: 'custom-whisper',
         stt_custom_preset: 'ultra-remote',
       },

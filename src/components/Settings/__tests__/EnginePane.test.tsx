@@ -36,6 +36,7 @@ const credentialStatus = (
 
 beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState())
+  useAppStore.getState().updateConfig({ engine_mode: 'existing' })
   vi.mocked(getCredentialStatus).mockResolvedValue(credentialStatus(false))
   vi.mocked(setCredential).mockResolvedValue(undefined)
   vi.mocked(testEngineSetup).mockResolvedValue({ success: true, message: 'Native ready' })
@@ -47,6 +48,12 @@ afterEach(() => {
 })
 
 describe('EnginePane', () => {
+  it('shows OpenAI direct as the new-install selection', () => {
+    useAppStore.setState(useAppStore.getInitialState())
+    render(<EnginePane />)
+    expect(screen.getByRole('radio', { name: 'settings.engine.openaiTitle' })).toBeChecked()
+  })
+
   it('describes Mac app-local storage without reading the saved key into the renderer', async () => {
     vi.mocked(getCredentialStatus).mockResolvedValue(credentialStatus(true, 'app-local'))
     useAppStore.getState().updateConfig({ engine_mode: 'openai' })

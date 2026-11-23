@@ -8,7 +8,7 @@
   Windows · macOS · Android 개인용 음성 입력<br />
   로컬 Whisper 음성 인식 + 선택형 AI 다듬기 + 현재 입력창에 바로 입력
 </p>
-<p align="center"><strong>소스 v1.1.73</strong> · Windows x64 · macOS Apple Silicon · MIT</p>
+<p align="center"><strong>소스 v1.1.78</strong> · Windows x64 · macOS Apple Silicon · MIT</p>
 <p align="center">
   <a href="README.md">English</a> · 한국어 ·
   <a href="docs/FEATURES.md">상세 기능·기술 사양</a> ·
@@ -25,6 +25,12 @@
 > **데스크톱 후속 수정 (10월 3일):** 녹음창이 다른 창 뒤에 가려지지 않도록 표시 순서를 다시 올립니다. 입력창의 포커스는 빼앗지 않으며, Home에서 사용자 실사용 확인을 받았습니다. 현재 소스는 개인 프리뷰 2의 기존 데스크톱 다운로드보다 최신입니다. [수정·설치 현황과 한계](docs/2026-10-03-capsule-topmost.md).
 
 ## 변경 이력
+
+### 2026년 11월 23일 · 데스크톱 1.1.78
+
+Windows와 Mac에 처음 설치하면 OpenAI API 직접 모드로 시작합니다. 설정 → 엔진 선택에서 API 키를 입력하거나 기존 Whisper 경로를 선택할 수 있습니다. 업데이트 시 저장된 엔진 선택을 유지합니다. 단축키 편집 도중 다른 앱으로 이동하면 현재 단축키를 다시 켭니다. 다른 앱이 기본 받아쓰기 단축키를 잠시 점유한 경우에도 Ultra STT가 등록을 다시 시도합니다.
+
+엔진 선택 화면에서 마이크에 3초간 들어오는 소리를 확인할 수 있습니다. Windows·Mac의 클립보드 복원은 지원되는 이미지·서식·파일 형식을 보존하고, 사용자가 새로 복사한 내용이 있으면 그대로 둡니다.
 
 ### 2026-10-29 · v1.1.73 · 엔진·모델 선택과 API 키 저장 완료 표시
 

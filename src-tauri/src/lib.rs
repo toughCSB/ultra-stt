@@ -832,6 +832,15 @@ fn spawn_hotkey_supervisor(app_handle: tauri::AppHandle) {
                 });
             tokio::time::sleep(delay).await;
 
+            // Do not unregister a live session's Escape or Enter while another
+            // application owns the dictation hotkey.
+            if app_handle
+                .state::<pipeline::PipelineHandle>()
+                .current_state()
+                != pipeline::PipelineState::Idle
+            {
+                continue;
+            }
             let supervisor = app_handle.state::<hotkey::HotkeySupervisor>();
             let Some(generation) = supervisor.begin_retry_registration_attempt() else {
                 continue;

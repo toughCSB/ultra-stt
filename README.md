@@ -12,7 +12,7 @@
   Local Whisper recognition, optional AI cleanup, and direct text insertion.
 </p>
 <p align="center">
-  <strong>Source v1.1.73</strong> · Windows x64 · macOS Apple Silicon · MIT
+  <strong>Source v1.1.78</strong> · Windows x64 · macOS Apple Silicon · MIT
 </p>
 <p align="center">
   English · <a href="README_ko.md">한국어</a> ·
@@ -30,6 +30,12 @@
 > **Desktop hotfix (October 3):** The recording capsule now reasserts its native window level without stealing the editor's focus. Home's above-other-windows behavior is user-confirmed. This source update is newer than the unchanged Personal Preview 2 desktop downloads. [Fix, installation status, and limits](docs/2026-10-03-capsule-topmost.md).
 
 ## Update history
+
+### November 23, 2026 · Desktop 1.1.78
+
+New Windows and Mac installations start in OpenAI direct mode. Enter the API key in Settings → Engine selection, or select the existing Whisper setup. Upgrades preserve the saved engine choice. Leaving the shortcut editor restores the current shortcut. If another app temporarily reserves the primary dictation shortcut, Ultra STT retries registration after the conflict clears.
+
+Engine selection also includes a three-second microphone signal test. Clipboard restoration on Windows and Mac can preserve supported image, rich-text and file formats while respecting newer copies.
 
 ### October 29, 2026 · v1.1.73 · Engine and model selection, saved-key feedback
 

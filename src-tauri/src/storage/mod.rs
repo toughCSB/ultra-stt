@@ -455,13 +455,26 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn new_install_default() -> Self {
         Self {
+            engine_mode: crate::engine_profile::OPENAI_ENGINE.to_string(),
             capsule_auto_hide: true,
             ..Self::default()
         }
     }
 
+    fn new_profile(managed_local: bool) -> Self {
+        if managed_local {
+            Self {
+                engine_mode: crate::engine_profile::OPENAI_ENGINE.into(),
+                ..Self::new_ultra_local_profile()
+            }
+        } else {
+            Self::new_install_default()
+        }
+    }
+
     pub fn new_ultra_local_profile() -> Self {
         let mut config = Self::new_install_default();
+        config.engine_mode = "existing".into();
         config.stt_provider = "custom-whisper".into();
         config.stt_custom_preset = "ultra-local".into();
         config.stt_custom_base_url = crate::stt::ultra_local::BASE.into();
@@ -1241,14 +1254,8 @@ impl ConfigManager {
         let mut config = match self.app_handle.store(profile_store_path("settings.json")) {
             Ok(store) => match store.get("app_config") {
                 Some(val) => AppConfig::from_stored_value(val.clone())
-                    .unwrap_or_else(|_| AppConfig::new_install_default()),
-                None => {
-                    if std::env::var_os("ULTRA_STT_DATA_DIR").is_some() {
-                        AppConfig::new_ultra_local_profile()
-                    } else {
-                        AppConfig::new_install_default()
-                    }
-                }
+                    .unwrap_or_else(|_| AppConfig::default()),
+                None => AppConfig::new_profile(std::env::var_os("ULTRA_STT_DATA_DIR").is_some()),
             },
             Err(_) => AppConfig::new_install_default(),
         };
@@ -3110,8 +3117,20 @@ mod tests {
     }
 
     #[test]
-    fn ultra_profile_is_only_a_new_install_default() {
+    fn new_managed_profile_can_switch_back_to_the_configured_local_engine() {
+        let mut config = AppConfig::new_profile(true);
+        assert_eq!(config.engine_mode, crate::engine_profile::OPENAI_ENGINE);
+        config.engine_mode = "existing".into();
+        let active = config.effective_engine_config();
+        assert_eq!(active.stt_provider, "custom-whisper");
+        assert_eq!(active.stt_custom_base_url, crate::stt::ultra_local::BASE);
+        assert_eq!(active.llm_provider, "codex-cli");
+    }
+
+    #[test]
+    fn explicit_ultra_profile_keeps_its_local_engine_and_legacy_fields() {
         let local = AppConfig::new_ultra_local_profile();
+        assert_eq!(local.engine_mode, "existing");
         assert_eq!(local.stt_custom_preset, "ultra-local");
         assert_eq!(local.stt_custom_base_url, crate::stt::ultra_local::BASE);
         assert_eq!(local.stt_language, "ko");
@@ -3130,8 +3149,34 @@ mod tests {
     #[test]
     fn app_config_new_install_defaults_capsule_auto_hide_true() {
         let config = AppConfig::new_install_default();
+        assert_eq!(config.engine_mode, crate::engine_profile::OPENAI_ENGINE);
+        assert_eq!(
+            config.effective_engine_config().stt_provider,
+            crate::engine_profile::OPENAI_CREDENTIAL
+        );
+        assert_eq!(config.effective_engine_config().llm_provider, "openai");
         assert!(config.capsule_auto_hide);
         assert!(config.auto_start);
+    }
+
+    #[test]
+    fn stored_legacy_config_without_engine_mode_keeps_existing_route() {
+        let mut value = serde_json::to_value(AppConfig::new_install_default()).unwrap();
+        value.as_object_mut().unwrap().remove("engine_mode");
+        value["stt_provider"] = serde_json::json!("custom-whisper");
+        let config = AppConfig::from_stored_value(value).unwrap();
+        assert_eq!(config.engine_mode, "existing");
+        assert_eq!(
+            config.effective_engine_config().stt_provider,
+            "custom-whisper"
+        );
+
+        for mode in ["existing", "openai"] {
+            let mut value = serde_json::to_value(&config).unwrap();
+            value["engine_mode"] = serde_json::json!(mode);
+            let restored = AppConfig::from_stored_value(value).unwrap();
+            assert_eq!(restored.engine_mode, mode);
+        }
     }
 
     #[cfg(target_os = "macos")]
