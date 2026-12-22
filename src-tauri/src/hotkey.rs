@@ -1067,7 +1067,7 @@ pub fn handle_hotkey_role_event_with_mode(
                 event_state,
                 pipeline_state,
                 pipeline::PipelineStartOptions {
-                    live_typing: true,
+                    route: pipeline::RecordingRoute::Secondary,
                     ..Default::default()
                 },
             );
@@ -1108,14 +1108,10 @@ pub fn handle_hotkey_role_event_with_mode(
                 pipeline::PipelineStartOptions::default(),
             );
             #[cfg(feature = "cursor-qa")]
-            if !tap_only
-                && hotkey_mode == "hold"
-                && event_state == ShortcutState::Released
-                && matches!(
-                    pipeline_state,
-                    pipeline::PipelineState::Preparing | pipeline::PipelineState::Recording
-                )
-                && matches!(action, RecordingShortcutAction::Stop)
+            if matches!(
+                pipeline_state,
+                pipeline::PipelineState::Preparing | pipeline::PipelineState::Recording
+            ) && matches!(action, RecordingShortcutAction::Stop)
             {
                 let generation = handle.state::<pipeline::PipelineHandle>().qa_generation();
                 crate::cursor_qa::release(generation);
@@ -1884,13 +1880,13 @@ mod tests {
                 pipeline::PipelineState::Idle,
                 pipeline::PipelineStartOptions {
                     force_translate: true,
-                    live_typing: false,
+                    route: pipeline::RecordingRoute::Primary,
                 },
             ),
             RecordingShortcutAction::Start {
                 options: pipeline::PipelineStartOptions {
                     force_translate: true,
-                    live_typing: false,
+                    route: pipeline::RecordingRoute::Primary,
                 },
             }
         );
@@ -1902,7 +1898,7 @@ mod tests {
                 pipeline::PipelineState::Recording,
                 pipeline::PipelineStartOptions {
                     force_translate: true,
-                    live_typing: false,
+                    route: pipeline::RecordingRoute::Primary,
                 },
             ),
             RecordingShortcutAction::Stop

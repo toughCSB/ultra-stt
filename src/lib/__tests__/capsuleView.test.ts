@@ -34,6 +34,21 @@ describe('deriveCapsuleView', () => {
       [{}, 'idle', 'idle'],
       [{ pipelineState: 'recording' }, 'recording', 'active'],
       [{ pipelineState: 'recording', liveTyping: true }, 'recording', 'live'],
+      [
+        { pipelineState: 'recording', smartAvailable: true, liveTyping: true },
+        'recording',
+        'active',
+      ],
+      [
+        { pipelineState: 'recording', smartAvailable: true, liveTyping: false },
+        'recording',
+        'live',
+      ],
+      [
+        { pipelineState: 'recording', smartAvailable: true, liveTyping: true, quickStyle: 'clean' },
+        'recording',
+        'live',
+      ],
       [{ pipelineState: 'polishing', pipelineError: 'boom' }, 'error', 'error'],
       [{ recoveryEntries: [failedInsert], recoveryAlertId: 'r1' }, 'recovery', 'active'],
       [

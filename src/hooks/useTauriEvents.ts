@@ -120,6 +120,9 @@ export function useTauriEvents() {
     addListener<string>('llm:chunk', appendPolishedChunk)
     addListener<PipelineState>('pipeline:state', (state) => {
       setPipelineState(state)
+      if (state === 'idle' || state === 'ask_recording') {
+        useAppStore.setState({ smartAvailable: false, liveTyping: false })
+      }
       if (state === 'preparing' || state === 'idle') {
         setRecordingDeadline(null)
       }
@@ -159,9 +162,24 @@ export function useTauriEvents() {
       )
     })
     addListener<VoiceMode | null>('pipeline:voice_mode', setActiveVoiceMode)
+    addListener<import('../stores/appStore').PolishStyle | null>(
+      'pipeline:quick_style',
+      (quickStyle) => useAppStore.setState({ quickStyle }),
+    )
+    addListener<boolean>('pipeline:smart_available', (smartAvailable) =>
+      useAppStore.setState({ smartAvailable }),
+    )
     addListener<boolean>('pipeline:live_typing', setLiveTyping)
     addListener<number>('pipeline:live_idle_stop', (seconds) => {
-      toast(t('capsule.liveIdleStopped', { seconds }), 'info')
+      toast(
+        t(
+          useAppStore.getState().smartAvailable
+            ? 'capsule.smartIdleStopped'
+            : 'capsule.liveIdleStopped',
+          { seconds },
+        ),
+        'info',
+      )
     })
     addListener<string>('pipeline:target_app', setTargetApp)
     addListener<InsertResult>('pipeline:insert_result', setLastInsertResult)

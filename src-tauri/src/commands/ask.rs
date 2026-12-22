@@ -696,7 +696,7 @@ async fn answer_question(
             .map_err(|e| AppError::Config(e.to_string()))?
     };
 
-    if config.engine_mode == crate::engine_profile::OPENAI_ENGINE {
+    if crate::engine_profile::online(&config.engine_mode) {
         let question = validate_ask_question(question).map_err(AppError::Config)?;
         let selected = selected_text.and_then(sanitize_selected_text_for_ask);
         let body = json!({

@@ -138,6 +138,28 @@ pub struct OutputOutcome {
     pub warning: Option<UserError>,
 }
 
+/// Revalidated on the OS input thread, after modifier/clipboard waits.
+#[derive(Clone, Default)]
+pub struct OutputGuard(Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>);
+
+impl OutputGuard {
+    pub(crate) fn new(check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let denied = AtomicBool::new(false);
+        Self(Some(std::sync::Arc::new(move || {
+            if denied.load(Ordering::Acquire) || !check() {
+                denied.store(true, Ordering::Release);
+                return false;
+            }
+            true
+        })))
+    }
+
+    pub(crate) fn permits(&self) -> bool {
+        self.0.as_ref().is_none_or(|check| check())
+    }
+}
+
 #[async_trait]
 pub trait TextOutput: Send + Sync {
     async fn type_text(&self, text: &str) -> Result<InsertResult, AppError>;
@@ -197,6 +219,7 @@ pub async fn output_with_fallback(
         strategy,
         clipboard_options,
         windows_sendinput::WindowsSendInputOptions::default(),
+        OutputGuard::default(),
     )
     .await
 }
@@ -207,12 +230,14 @@ pub async fn output_with_strategy(
     strategy: InsertionStrategy,
     clipboard_options: clipboard::ClipboardOutputOptions,
     windows_sendinput_options: windows_sendinput::WindowsSendInputOptions,
+    guard: OutputGuard,
 ) -> Result<OutputOutcome, String> {
-    let keyboard = create_output(OutputMode::Keyboard, app_handle);
+    let keyboard = keyboard::KeyboardOutput::new(app_handle).guarded(guard.clone());
     let windows_sendinput =
-        windows_sendinput::WindowsSendInputOutput::new(windows_sendinput_options);
+        windows_sendinput::WindowsSendInputOutput::new(windows_sendinput_options)
+            .guarded(guard.clone());
     let clipboard_paste =
-        create_output_with_clipboard_options(OutputMode::Clipboard, app_handle, clipboard_options);
+        clipboard::ClipboardOutput::with_options(clipboard_options).guarded(guard);
     let clipboard_copy = create_output_with_clipboard_options(
         OutputMode::Clipboard,
         app_handle,
@@ -225,9 +250,9 @@ pub async fn output_with_strategy(
     output_with_strategy_using(
         text,
         strategy,
-        keyboard.as_ref(),
+        &keyboard,
         &windows_sendinput,
-        clipboard_paste.as_ref(),
+        &clipboard_paste,
         clipboard_copy.as_ref(),
         clipboard_warning_for_platform(),
     )
@@ -239,14 +264,17 @@ pub async fn output_stream_chunk(
     text: &str,
     strategy: InsertionStrategy,
     windows_sendinput_options: windows_sendinput::WindowsSendInputOptions,
+    guard: OutputGuard,
 ) -> Result<InsertResult, String> {
     match strategy.direct_streaming_strategy() {
-        Some(InsertionStrategy::Keyboard) => create_output(OutputMode::Keyboard, app_handle)
+        Some(InsertionStrategy::Keyboard) => keyboard::KeyboardOutput::new(app_handle)
+            .guarded(guard)
             .type_text(text)
             .await
             .map_err(|e| e.to_string()),
         Some(InsertionStrategy::WindowsSendInput) => {
             windows_sendinput::WindowsSendInputOutput::new(windows_sendinput_options)
+                .guarded(guard)
                 .type_text(text)
                 .await
                 .map_err(|e| e.to_string())
@@ -526,6 +554,33 @@ mod tests {
         );
         assert_eq!(outcome.insert_result.chars_inserted, 5);
         assert!(outcome.warning.is_none());
+    }
+
+    #[tokio::test]
+    async fn partial_keyboard_output_never_pastes_the_whole_text_again() {
+        let keyboard = FakeOutput::ok(
+            OutputMode::Keyboard,
+            InsertResult::partially_inserted(InsertionStrategy::Keyboard, 2),
+        );
+        let clipboard = FakeOutput::err(OutputMode::Clipboard, "must not replay");
+        let result =
+            output_with_fallback_using("hello", OutputMode::Keyboard, &keyboard, &clipboard, None)
+                .await
+                .unwrap()
+                .insert_result;
+        assert_eq!(result.status, InsertStatus::PartiallyInserted);
+        assert_eq!(result.chars_inserted, 2);
+    }
+
+    #[test]
+    fn a_rejected_target_stays_rejected_for_the_same_paste_fallback() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let guard = OutputGuard::new(move || calls.fetch_add(1, Ordering::SeqCst) != 1);
+        let paste = guard.clone();
+        assert!(guard.permits());
+        assert!(!guard.permits());
+        assert!(!paste.permits());
     }
 
     #[tokio::test]

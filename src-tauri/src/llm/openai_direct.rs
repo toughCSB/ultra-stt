@@ -85,6 +85,25 @@ fn completed_text(response: &Value) -> Result<String, AppError> {
     Ok(text.trim().to_string())
 }
 
+/// Guard the complete answer before either the streaming callback or one-shot
+/// output sees it. Only discard a trailing, unpaired bracket sequence that
+/// wasn't present in the source; preserve intentionally bracketed text.
+fn checked_output(request: &PolishRequest, mut text: String) -> String {
+    if request.voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert
+        && !request.translate_enabled
+        && request.selected_text.is_none()
+        && !request.raw_text.contains(['【', '】'])
+    {
+        let content = text.trim_end_matches(['。', '.']);
+        if let Some(prefix) = content.strip_suffix("】【") {
+            if !prefix.contains(['【', '】']) {
+                text.truncate(prefix.trim_end().len());
+            }
+        }
+    }
+    super::codex::preserve_dictation(request, text)
+}
+
 pub(super) async fn polish(
     _client: &reqwest::Client,
     config: &LlmConfig,
@@ -92,7 +111,8 @@ pub(super) async fn polish(
     messages: Vec<Value>,
     on_chunk: Option<&ChunkCallback>,
 ) -> Result<PolishResponse, AppError> {
-    let polished_text = complete(&config.api_key, &request_body(config, request, messages)).await?;
+    let answer = complete(&config.api_key, &request_body(config, request, messages)).await?;
+    let polished_text = checked_output(request, answer);
     if let Some(callback) = on_chunk {
         callback(&polished_text);
     }
@@ -138,6 +158,9 @@ async fn complete_at(
             return Err(error.into());
         }
     };
+    if endpoint == ENDPOINT {
+        crate::engine_profile::note_openai_activity();
+    }
     let status = response.status();
     let mut bytes = Vec::new();
     let mut stream = response.bytes_stream();
@@ -218,6 +241,29 @@ mod tests {
             )
             .unwrap(),
         }
+    }
+
+    #[test]
+    fn direct_dictation_removes_only_spurious_suffix_and_recovers_clipped_answers() {
+        let mut request = dictation_request();
+        request.polish_style = "clean".into();
+        request.raw_text = "네, 확인했습니다.".into();
+        assert_eq!(
+            checked_output(&request, "네, 확인했습니다】【。".into()),
+            "네, 확인했습니다"
+        );
+        request.raw_text = "【일정】【변경】".into();
+        assert_eq!(
+            checked_output(&request, request.raw_text.clone()),
+            request.raw_text
+        );
+        let opening = "최서준 팀장님은 137,500원에 대한 견적만 확인합니다.";
+        request.raw_text = format!("{} 예약은 취소하지 마세요.", opening.repeat(18));
+        assert_eq!(checked_output(&request, opening.into()), request.raw_text);
+        assert_eq!(
+            checked_output(&request, "[불명확: 음성 인식 불가]".into()),
+            request.raw_text
+        );
     }
 
     #[test]

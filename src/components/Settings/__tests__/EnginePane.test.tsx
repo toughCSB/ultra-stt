@@ -9,6 +9,11 @@ import {
   type CredentialStatus,
 } from '../../../lib/tauri'
 import { EnginePane } from '../EnginePane'
+import { useDesktopSpeech } from '../../../hooks/useDesktopSpeech'
+
+vi.mock('../../../hooks/useDesktopSpeech', () => ({
+  useDesktopSpeech: vi.fn(() => ({ gemini: false, cohere: false })),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -48,6 +53,22 @@ afterEach(() => {
 })
 
 describe('EnginePane', () => {
+  it('offers the shared speech provider and local Cohere without exposing the Google key', async () => {
+    vi.mocked(useDesktopSpeech).mockReturnValue({ gemini: true, cohere: true })
+    try {
+      useAppStore.getState().updateConfig({ stt_custom_preset: 'ultra-local' })
+      render(<EnginePane />)
+      expect(screen.getByRole('radio', { name: 'settings.engine.cohereTitle' })).toBeChecked()
+      fireEvent.click(screen.getByRole('radio', { name: 'settings.engine.geminiTitle' }))
+      expect(useAppStore.getState().config.engine_mode).toBe('gemini')
+      expect(screen.getByText('settings.engine.geminiCharges')).toBeInTheDocument()
+      expect(readCredential).not.toHaveBeenCalled()
+      expect(setCredential).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(useDesktopSpeech).mockReturnValue({ gemini: false, cohere: false })
+    }
+  })
+
   it('shows OpenAI direct as the new-install selection', () => {
     useAppStore.setState(useAppStore.getInitialState())
     render(<EnginePane />)

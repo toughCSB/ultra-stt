@@ -59,6 +59,7 @@ impl Default for ClipboardOutputOptions {
 }
 
 pub struct ClipboardOutput {
+    guard: super::OutputGuard,
     options: ClipboardOutputOptions,
 }
 
@@ -102,7 +103,15 @@ impl ClipboardOutput {
     }
 
     pub fn with_options(options: ClipboardOutputOptions) -> Self {
-        Self { options }
+        Self {
+            options,
+            guard: Default::default(),
+        }
+    }
+
+    pub(super) fn guarded(mut self, guard: super::OutputGuard) -> Self {
+        self.guard = guard;
+        self
     }
 }
 
@@ -394,11 +403,15 @@ fn paste_keys(shortcut: PasteShortcut) -> (Vec<enigo::Key>, enigo::Key) {
 fn simulate_paste(
     shortcut: PasteShortcut,
     expected_generation: Option<u64>,
+    guard: &super::OutputGuard,
 ) -> Result<(), AppError> {
     #[cfg(target_os = "macos")]
     super::ensure_accessibility_trusted()?;
 
     super::windows_modifier_guard::wait_for_modifier_release()?;
+    if !guard.permits() {
+        return Err(AppError::Output("Paste cancelled or target changed".into()));
+    }
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     if expected_generation.is_some_and(|id| !generation_current(id, native::generation())) {
         return Err(AppError::Output(
@@ -454,6 +467,7 @@ impl TextOutput for ClipboardOutput {
     async fn type_text(&self, text: &str) -> Result<InsertResult, AppError> {
         let text = text.to_string();
         let options = self.options;
+        let guard = self.guard.clone();
         tokio::task::spawn_blocking(move || -> Result<InsertResult, AppError> {
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             let _paste = NATIVE_PASTE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -501,7 +515,8 @@ impl TextOutput for ClipboardOutput {
             let expected_generation = Some(written.generation);
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let expected_generation = None;
-            if let Err(error) = simulate_paste(options.paste_shortcut, expected_generation) {
+            if let Err(error) = simulate_paste(options.paste_shortcut, expected_generation, &guard)
+            {
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 {
                     native_cancel(written.restore_id);

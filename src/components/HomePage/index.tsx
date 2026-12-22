@@ -2,12 +2,14 @@ import { Settings, History } from 'lucide-react'
 import titleUrl from '../../assets/brand/title-lockup.png'
 import { motion } from 'framer-motion'
 import { useMemo } from 'react'
+import { useDesktopSpeech } from '../../hooks/useDesktopSpeech'
 import { useTranslation } from 'react-i18next'
 import { spring } from '../../lib/animations'
 import { useAppStore } from '../../stores/appStore'
 import { isDesktopPolishModel } from '../../lib/desktop-polish-models'
 import { useRoute } from '../../lib/router'
 import { PolishModeSelector } from '../PolishModeSelector'
+import { QuickStyles } from '../QuickStyles'
 import { LiveTypingCard } from '../LiveTypingCard'
 
 function localDateKey(date: Date): string {
@@ -39,13 +41,22 @@ export function HomePage() {
   const todayCount = activity[13].count
   const maxCount = Math.max(1, ...activity.map((day) => day.count))
   const runtimeConfig = savedConfig ?? config
+  const quick = runtimeConfig.engine_mode === 'gemini' && !runtimeConfig.translate_enabled
+  const quickStyle = useAppStore((s) => s.quickStyle)
+  const { cohere } = useDesktopSpeech()
   const sttLabel =
-    runtimeConfig.engine_mode === 'openai' ? 'GPT Transcribe' : runtimeConfig.stt_provider
+    runtimeConfig.engine_mode === 'gemini'
+      ? 'Gemini Transcribe Live 1'
+      : runtimeConfig.engine_mode === 'openai'
+        ? 'GPT Transcribe'
+        : cohere && runtimeConfig.stt_custom_preset === 'ultra-local'
+          ? 'Cohere Transcribe 2'
+          : runtimeConfig.stt_provider
   const desktopModel = isDesktopPolishModel(runtimeConfig.desktop_polish_model)
     ? runtimeConfig.desktop_polish_model
     : 'gpt-6-luna'
   const llmRoute = desktopModel.startsWith('gpt-')
-    ? runtimeConfig.engine_mode === 'openai'
+    ? runtimeConfig.engine_mode !== 'existing'
       ? 'OpenAI API'
       : 'Codex CLI'
     : desktopModel.startsWith('claude-')
@@ -75,7 +86,9 @@ export function HomePage() {
         <div className="px-5 py-5">
           <p className="term-eyebrow">system tray · windows &amp; macos</p>
           <p className="text-[14px] leading-[1.75] text-text-secondary mt-3 break-keep max-w-[62ch]">
-            {t('home.description', { hotkey: config.hotkey })}
+            {quick
+              ? t('settings.smartHint', { liveHotkey: runtimeConfig.hotkey })
+              : t('home.description', { hotkey: config.hotkey })}
           </p>
           <div className="flex flex-wrap gap-2 mt-4">
             <span className="term-chip">{sttLabel}</span>
@@ -88,12 +101,18 @@ export function HomePage() {
       {/* Readout */}
       <div className="jelly-card p-5">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="text-[13px] font-semibold">{t('settings.polishModeTitle')}</h3>
+          <h3 className="text-[13px] font-semibold">
+            {t(quick ? 'settings.oneTake' : 'settings.polishModeTitle')}
+          </h3>
           <span className="text-[11px] text-accent">
-            {config.polish_enabled ? t('settings.polishModeSelected') : t('home.disabled')}
+            {quick
+              ? t(quickStyle ? 'capsule.quality' : 'capsule.smartTyping')
+              : config.polish_enabled
+                ? t('settings.polishModeSelected')
+                : t('home.disabled')}
           </span>
         </div>
-        <PolishModeSelector />
+        {quick ? <QuickStyles /> : <PolishModeSelector />}
       </div>
 
       <LiveTypingCard />

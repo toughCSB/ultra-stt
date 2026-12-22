@@ -30,7 +30,11 @@ export function SttPane() {
     let cancelled = false
     setRecordingLimit(null)
     getSttRecordingCapability(
-      config.engine_mode === 'openai' ? 'openai-transcribe' : config.stt_provider,
+      config.engine_mode === 'gemini'
+        ? 'gemini-transcribe-live-1'
+        : config.engine_mode === 'openai'
+          ? 'openai-transcribe'
+          : config.stt_provider,
       config.recording_limit_mode,
       config.custom_recording_limit_seconds,
     )

@@ -105,6 +105,10 @@ export async function stopRecording(): Promise<void> {
   return invoke('stop_recording')
 }
 
+export async function chooseQuickStyle(style: string | null, recording: boolean): Promise<void> {
+  return invoke('choose_quick_style', { style, recording })
+}
+
 export async function switchRecordingMode(live: boolean): Promise<void> {
   return invoke('switch_recording_mode', { live })
 }
@@ -434,7 +438,7 @@ export interface EngineSetupTestResult {
 
 export async function testEngineSetup(
   kind: 'stt' | 'llm',
-  engineMode: 'existing' | 'openai',
+  engineMode: 'existing' | 'openai' | 'gemini',
   desktopPolishModel: DesktopPolishModel,
 ): Promise<EngineSetupTestResult> {
   return invoke('test_engine_setup', { kind, engineMode, desktopPolishModel })

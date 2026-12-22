@@ -196,6 +196,7 @@ impl Microphone for FakeMicrophone {
 /// until its gate is opened, to keep a session in Transcribing.
 #[derive(Default)]
 struct FakeRecognizers {
+    completed_uploads: Arc<std::sync::atomic::AtomicUsize>,
     queue: Mutex<VecDeque<(String, Option<Arc<Notify>>)>>,
     /// A recording limit the next recognizers impose themselves, in seconds.
     limit_seconds: Mutex<Option<u32>>,
@@ -230,6 +231,7 @@ impl FakeRecognizers {
 }
 
 struct FakeRecognizer {
+    completed_uploads: Arc<std::sync::atomic::AtomicUsize>,
     transcript: String,
     gate: Option<Arc<Notify>>,
     limit_seconds: Option<u32>,
@@ -251,6 +253,8 @@ impl SttProvider for FakeRecognizer {
         std::future::pending().await
     }
     async fn disconnect(&mut self) -> Result<Option<String>, AppError> {
+        self.completed_uploads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Some(gate) = self.gate.take() {
             gate.notified().await;
         }
@@ -279,6 +283,7 @@ impl SttProviders for FakeRecognizers {
             .pop_front()
             .expect("a transcript was queued for this recording");
         Ok(Box::new(FakeRecognizer {
+            completed_uploads: self.completed_uploads.clone(),
             transcript,
             gate,
             limit_seconds: *self.limit_seconds.lock().unwrap(),
@@ -298,6 +303,9 @@ impl LlmProviders for NoPolish {
 /// Records what was typed, and with which strategy.
 #[derive(Default)]
 struct FakeKeyboard {
+    before_dispatch: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    selection_started: Notify,
+    selection_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     typed: Mutex<Vec<(String, InsertionStrategy)>>,
 }
 
@@ -315,7 +323,17 @@ impl TextInput for FakeKeyboard {
         strategy: InsertionStrategy,
         _clipboard: ClipboardOutputOptions,
         _sendinput: WindowsSendInputOptions,
+        guard: crate::output::OutputGuard,
     ) -> Result<OutputOutcome, String> {
+        if let Some(action) = self.before_dispatch.lock().unwrap().take() {
+            action();
+        }
+        if !guard.permits() {
+            return Ok(OutputOutcome {
+                insert_result: InsertResult::failed(strategy),
+                warning: None,
+            });
+        }
         self.typed
             .lock()
             .unwrap()
@@ -336,7 +354,9 @@ impl TextInput for FakeKeyboard {
         chunk: &str,
         strategy: InsertionStrategy,
         _sendinput: WindowsSendInputOptions,
+        guard: crate::output::OutputGuard,
     ) -> Result<InsertResult, String> {
+        assert!(guard.permits());
         self.typed
             .lock()
             .unwrap()
@@ -344,6 +364,10 @@ impl TextInput for FakeKeyboard {
         Ok(InsertResult::inserted(strategy, chunk.chars().count()))
     }
     fn selected_text(&self) -> Option<String> {
+        self.selection_started.notify_one();
+        if let Some(gate) = self.selection_gate.lock().unwrap().take() {
+            let _ = gate.recv_timeout(Duration::from_secs(3));
+        }
         None
     }
 }
@@ -424,10 +448,13 @@ struct Scenario {
 
 impl Scenario {
     fn new() -> Self {
-        let config = AppConfig {
+        Self::with_config(AppConfig {
             polish_enabled: false,
             ..AppConfig::default()
-        };
+        })
+    }
+
+    fn with_config(config: AppConfig) -> Self {
         let screen = Arc::new(RecordingNotifier::default());
         let stores = Arc::new(TempStores::new());
         let microphone = Arc::new(FakeMicrophone::default());
@@ -502,6 +529,87 @@ impl Scenario {
 }
 
 // ─── Scenarios ──────────────────────────────────────────────────────────
+
+#[cfg(target_os = "windows")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn batch_upload_overlaps_selection_and_a_duplicate_stop_cannot_insert_twice() {
+    let scenario = Scenario::with_config(AppConfig {
+        selected_text_enabled: true,
+        polish_enabled: false,
+        ..AppConfig::new_install_default()
+    });
+    let phrase = "최서준, 금액은 137,500원입니다. 취소하지 마세요.";
+    scenario.recognizers.will_hear(phrase);
+    let (release, wait) = std::sync::mpsc::channel();
+    *scenario.keyboard.selection_gate.lock().unwrap() = Some(wait);
+    scenario.session.start().await.unwrap();
+    let session = scenario.session.clone();
+    let stop = tokio::spawn(async move { session.stop().await });
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        scenario.keyboard.selection_started.notified(),
+    )
+    .await
+    .unwrap();
+    let duplicate = scenario.session.clone();
+    let extra = tokio::spawn(async move { duplicate.stop().await });
+    let uploads = || {
+        scenario
+            .recognizers
+            .completed_uploads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let overlap = tokio::time::timeout(Duration::from_secs(1), async {
+        while uploads() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(scenario.keyboard.typed().is_empty());
+    release.send(()).unwrap();
+    stop.await.unwrap().unwrap();
+    extra.await.unwrap().unwrap();
+    assert!(overlap.is_ok(), "upload was blocked by selection lookup");
+    assert_eq!(uploads(), 1);
+    assert_eq!(
+        scenario.keyboard.typed(),
+        [(phrase.into(), InsertionStrategy::Auto)]
+    );
+    assert_eq!(scenario.stores.history_texts().await, [phrase]);
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn cancel_during_parallel_selection_suppresses_a_completed_transcript() {
+    let scenario = Scenario::with_config(AppConfig {
+        selected_text_enabled: true,
+        polish_enabled: false,
+        ..AppConfig::new_install_default()
+    });
+    scenario.recognizers.will_hear("취소된 결과");
+    let (release, wait) = std::sync::mpsc::channel();
+    *scenario.keyboard.selection_gate.lock().unwrap() = Some(wait);
+    scenario.session.start().await.unwrap();
+    let session = scenario.session.clone();
+    let stop = tokio::spawn(async move { session.stop().await });
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        scenario.keyboard.selection_started.notified(),
+    )
+    .await
+    .unwrap();
+    wait_for("completed upload", || {
+        !Scenario::events_named(&scenario.screen.take(), "stt:final").is_empty()
+    })
+    .await;
+    scenario.session.abort();
+    release.send(()).unwrap();
+    stop.await.unwrap().unwrap();
+    assert_eq!(scenario.session.current_state(), PipelineState::Idle);
+    assert!(scenario.keyboard.typed().is_empty());
+    assert!(scenario.stores.history_texts().await.is_empty());
+    assert_eq!(scenario.stores.saved_recordings(), 0);
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dictation_types_the_transcript_and_returns_to_idle() {
@@ -642,14 +750,46 @@ async fn an_old_finish_stays_silent_after_cancel_and_a_new_recording() {
     assert_eq!(scenario.session.current_state(), PipelineState::Idle);
 }
 
+#[cfg(target_os = "windows")]
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_during_modifier_wait_rejects_dispatch_and_preserves_result() {
+    let scenario = Scenario::new();
+    let phrase = "테스트 135,000원은 변경하지 마세요.";
+    scenario.recognizers.will_hear(phrase);
+    let target = scenario.target.clone();
+    *scenario.keyboard.before_dispatch.lock().unwrap() = Some(Box::new(move || {
+        target.switch_to(FakeTarget::app(77, "Slack"));
+    }));
+    scenario.session.start().await.unwrap();
+    scenario.session.stop().await.unwrap();
+    assert!(scenario.keyboard.typed().is_empty());
+    let recovered = scenario.stores.recovered.lock().unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].0, phrase);
+    assert_eq!(scenario.session.current_state(), PipelineState::Idle);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn switching_apps_before_output_copies_instead_of_typing() {
-    let scenario = Scenario::new();
+    let scenario = Scenario::with_config(AppConfig {
+        selected_text_enabled: true,
+        polish_enabled: false,
+        ..AppConfig::default()
+    });
     scenario.recognizers.will_hear("다른 창에 들어가면 안 됨");
 
     scenario.session.start().await.unwrap();
     scenario.target.switch_to(FakeTarget::app(77, "Slack"));
     scenario.session.stop().await.unwrap();
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(10),
+            scenario.keyboard.selection_started.notified()
+        )
+        .await
+        .is_err(),
+        "must not read the destination app's selection"
+    );
 
     assert_eq!(
         scenario.keyboard.typed(),

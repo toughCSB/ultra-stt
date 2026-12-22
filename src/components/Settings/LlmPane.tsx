@@ -119,7 +119,7 @@ export function LlmPane() {
             ? t('settings.engine.grokPendingNote')
             : openAiModel
               ? t(
-                  config.engine_mode === 'openai'
+                  config.engine_mode !== 'existing'
                     ? 'settings.engine.openAiApiRoute'
                     : 'settings.engine.codexCliRoute',
                 )

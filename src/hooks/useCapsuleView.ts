@@ -14,6 +14,8 @@ export function useCapsuleView(): CapsuleView {
   const capsuleExpanded = useAppStore((s) => s.capsuleExpanded)
   const capsuleAutoHide = useAppStore((s) => s.config.capsule_auto_hide)
   const liveTyping = useAppStore((s) => s.liveTyping)
+  const smartAvailable = useAppStore((s) => s.smartAvailable)
+  const quickStyle = useAppStore((s) => s.quickStyle)
 
   return useMemo(
     () =>
@@ -28,6 +30,8 @@ export function useCapsuleView(): CapsuleView {
         capsuleExpanded,
         capsuleAutoHide,
         liveTyping,
+        smartAvailable,
+        quickStyle,
       }),
     [
       pipelineState,
@@ -40,6 +44,8 @@ export function useCapsuleView(): CapsuleView {
       capsuleExpanded,
       capsuleAutoHide,
       liveTyping,
+      smartAvailable,
+      quickStyle,
     ],
   )
 }

@@ -21,9 +21,9 @@ export function RecordingRecovery() {
   const [confirmDelete, setConfirmDelete] = useState('')
   const [revision, setRevision] = useState(0)
   const [confirmExternal, setConfirmExternal] = useState('')
-  const externalEngine = useAppStore(
-    (state) => (state.savedConfig ?? state.config).engine_mode === 'openai',
-  )
+  const engine = useAppStore((state) => (state.savedConfig ?? state.config).engine_mode)
+  const externalEngine = engine === 'openai' || engine === 'gemini'
+  const provider = engine === 'gemini' ? 'Google' : 'OpenAI'
 
   useEffect(() => {
     let cancelled = false
@@ -82,7 +82,7 @@ export function RecordingRecovery() {
       <SuccessRecordingPolicyPanel onSaved={() => setRevision((value) => value + 1)} />
       {externalEngine && (
         <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-          {t('audioRecovery.externalNotice')}
+          {t('audioRecovery.externalNotice').replace('OpenAI', provider)}
         </p>
       )}
       {entries.length === 0 && (
@@ -109,8 +109,8 @@ export function RecordingRecovery() {
                 type="button"
                 disabled={busy !== null || entry.active}
                 onClick={() => {
-                  if (externalEngine && confirmExternal !== entry.id) {
-                    setConfirmExternal(entry.id)
+                  if (externalEngine && confirmExternal !== engine + entry.id) {
+                    setConfirmExternal(engine + entry.id)
                     return
                   }
                   void action(entry.id, () =>
@@ -127,10 +127,10 @@ export function RecordingRecovery() {
                   ? t('audioRecovery.working')
                   : externalEngine
                     ? t(
-                        confirmExternal === entry.id
+                        confirmExternal === engine + entry.id
                           ? 'audioRecovery.confirmExternal'
                           : 'audioRecovery.retryExternal',
-                      )
+                      ).replace('OpenAI', provider)
                     : t('audioRecovery.retry')}
               </button>
               {entry.success && (

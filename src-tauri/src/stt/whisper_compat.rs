@@ -27,6 +27,8 @@ pub struct WhisperCompatProvider {
     provider_config: WhisperCompatConfig,
     stt_config: Option<SttConfig>,
     audio_buffer: Vec<u8>,
+    peak: u16,
+    sum_squares: u64,
     client: reqwest::Client,
     remote_polish: Option<RemotePolishOptions>,
     raw_transcript: Option<String>,
@@ -38,6 +40,8 @@ impl WhisperCompatProvider {
             provider_config,
             stt_config: None,
             audio_buffer: Vec::new(),
+            peak: 0,
+            sum_squares: 0,
             client: reqwest::Client::new(),
             remote_polish: None,
             raw_transcript: None,
@@ -49,40 +53,30 @@ impl WhisperCompatProvider {
             provider_config,
             stt_config: None,
             audio_buffer: Vec::new(),
+            peak: 0,
+            sum_squares: 0,
             client,
             remote_polish: None,
             raw_transcript: None,
         }
     }
 
-    /// Peak sample and root mean square of a mono PCM16 buffer, on a 0..32767 scale.
-    fn measure_level(pcm: &[u8]) -> (f64, f64) {
-        let mut peak = 0f64;
-        let mut sum = 0f64;
-        let mut count = 0f64;
-        for frame in pcm.chunks_exact(2) {
-            let sample = i16::from_le_bytes([frame[0], frame[1]]) as f64;
-            peak = peak.max(sample.abs());
-            sum += sample * sample;
-            count += 1.0;
-        }
-        let rms = if count > 0.0 {
-            (sum / count).sqrt()
-        } else {
-            0.0
-        };
-        (peak, rms)
-    }
     /// Build a WAV file from raw PCM 16-bit mono audio. Public so test helpers can reuse it.
     pub fn build_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
-        let data_len = pcm.len() as u32;
+        let mut wav = Vec::with_capacity(44 + pcm.len());
+        Self::write_header(&mut wav, pcm.len(), sample_rate);
+        wav.extend_from_slice(pcm);
+        wav
+    }
+
+    fn write_header(wav: &mut Vec<u8>, pcm_len: usize, sample_rate: u32) {
+        let data_len = pcm_len as u32;
         let channels: u16 = 1;
         let bits_per_sample: u16 = 16;
         let byte_rate = sample_rate * (channels as u32) * (bits_per_sample as u32) / 8;
         let block_align = channels * bits_per_sample / 8;
         let file_size = 36 + data_len;
 
-        let mut wav = Vec::with_capacity(44 + pcm.len());
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&file_size.to_le_bytes());
         wav.extend_from_slice(b"WAVE");
@@ -96,7 +90,13 @@ impl WhisperCompatProvider {
         wav.extend_from_slice(&bits_per_sample.to_le_bytes());
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&data_len.to_le_bytes());
-        wav.extend_from_slice(pcm);
+    }
+
+    fn take_wav(&mut self) -> Vec<u8> {
+        let mut wav = std::mem::take(&mut self.audio_buffer);
+        let length = (wav.len() - 44) as u32;
+        wav[4..8].copy_from_slice(&(length + 36).to_le_bytes());
+        wav[40..44].copy_from_slice(&length.to_le_bytes());
         wav
     }
 }
@@ -117,6 +117,9 @@ impl SttProvider for WhisperCompatProvider {
         self.stt_config = Some(config.clone());
         self.raw_transcript = None;
         self.audio_buffer.clear();
+        self.peak = 0;
+        self.sum_squares = 0;
+        Self::write_header(&mut self.audio_buffer, 0, config.sample_rate);
         tracing::info!(
             "{} provider ready (buffering mode)",
             self.provider_config.provider_name
@@ -125,13 +128,25 @@ impl SttProvider for WhisperCompatProvider {
     }
 
     async fn send_audio(&mut self, chunk: &[u8]) -> Result<(), AppError> {
-        if self.audio_buffer.len() + chunk.len() > MAX_AUDIO_BYTES {
+        if self.audio_buffer.len() < 44 {
+            return Err(AppError::Config(
+                "Audio capture must be connected before sending PCM".into(),
+            ));
+        }
+        if self.audio_buffer.len().saturating_add(chunk.len()) > MAX_AUDIO_BYTES + 44 {
             return Err(AppError::Config(format!(
                 "{}: audio exceeds maximum length (~12 min)",
                 self.provider_config.provider_name
             )));
         }
+        // Include the unfinished sample if a transport split a PCM16 pair.
+        let start = self.audio_buffer.len() & !1;
         self.audio_buffer.extend_from_slice(chunk);
+        for pair in self.audio_buffer[start..].chunks_exact(2) {
+            let sample = i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs();
+            self.peak = self.peak.max(sample);
+            self.sum_squares += u64::from(sample) * u64::from(sample);
+        }
         Ok(())
     }
 
@@ -147,7 +162,7 @@ impl SttProvider for WhisperCompatProvider {
             None => return Ok(None),
         };
 
-        if self.audio_buffer.is_empty() {
+        if self.audio_buffer.len() <= 44 {
             tracing::info!(
                 "{}: no audio buffered, skipping",
                 self.provider_config.provider_name
@@ -155,13 +170,14 @@ impl SttProvider for WhisperCompatProvider {
             return Ok(None);
         }
 
-        let audio_len_secs = self.audio_buffer.len() as f64 / (config.sample_rate as f64 * 2.0);
-        let wav_data = Self::build_wav(&self.audio_buffer, config.sample_rate);
+        let mut wav_data = self.take_wav();
+        let pcm_len = wav_data.len() - 44;
+        let audio_len_secs = pcm_len as f64 / (config.sample_rate as f64 * 2.0);
         // Report the level of what we captured. A dictation that returns no text is
         // almost always a silent capture, and the level turns that into evidence
         // instead of a guess.
-        let (peak, rms) = Self::measure_level(&self.audio_buffer);
-        self.audio_buffer.clear();
+        let peak = self.peak;
+        let rms = (self.sum_squares as f64 / (pcm_len / 2).max(1) as f64).sqrt();
         tracing::info!(
             "{}: sending {:.1}s of audio, peak {:.0}, rms {:.0}",
             self.provider_config.provider_name,
@@ -195,7 +211,14 @@ impl SttProvider for WhisperCompatProvider {
             if remaining.is_zero() {
                 return Err(AppError::Timeout(request_budget));
             }
-            let file_part = reqwest::multipart::Part::bytes(wav_data.clone())
+            // Only non-direct providers can retry. Move the full WAV into the
+            // single direct request, without an extra 19 MB copy for ten minutes.
+            let payload = if direct_openai {
+                std::mem::take(&mut wav_data)
+            } else {
+                wav_data.clone()
+            };
+            let file_part = reqwest::multipart::Part::bytes(payload)
                 .file_name("audio.wav")
                 .mime_str("audio/wav")
                 .map_err(|e| AppError::Config(e.to_string()))?;
@@ -250,6 +273,9 @@ impl SttProvider for WhisperCompatProvider {
 
             match resp_result {
                 Ok(resp) => {
+                    if hosted_api && direct_openai {
+                        crate::engine_profile::note_openai_activity();
+                    }
                     let status = resp.status();
                     let body = resp.text().await.unwrap_or_default();
                     let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
@@ -388,6 +414,35 @@ impl SttProvider for WhisperCompatProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn prepared_pcm_keeps_split_samples_silence_and_every_final_byte() {
+        let mut provider = WhisperCompatProvider::new(WhisperCompatConfig {
+            provider_name: OPENAI_TRANSCRIBE_PROVIDER.into(),
+            endpoint: "http://127.0.0.1:0/unused".into(),
+            model: "gpt-transcribe".into(),
+            extra_fields: Vec::new(),
+            api_key_required: false,
+        });
+        let mut pcm = vec![0, 128, 0xff, 0x7f];
+        pcm.resize(64_004, 0);
+        pcm.extend_from_slice(&[5, 0, 6, 0]);
+        provider.connect(&SttConfig::default()).await.unwrap();
+        for chunk in pcm.chunks(319) {
+            provider.send_audio(chunk).await.unwrap();
+        }
+        assert_eq!(provider.peak, 32_768);
+        assert_eq!(
+            provider.sum_squares,
+            32_768u64.pow(2) + 32_767u64.pow(2) + 61
+        );
+        let wav = provider.take_wav();
+        assert_eq!(wav, WhisperCompatProvider::build_wav(&pcm, 16000));
+        assert_eq!(provider.disconnect().await.unwrap(), None);
+        provider.connect(&SttConfig::default()).await.unwrap();
+        assert_eq!((provider.peak, provider.sum_squares), (0, 0));
+        assert_eq!(provider.disconnect().await.unwrap(), None);
+    }
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn captured_upload_reply(

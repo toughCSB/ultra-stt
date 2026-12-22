@@ -53,18 +53,18 @@ impl Worker {
             .name("target-focus-supervisor".into())
             .spawn(move || {
                 let mut helper = runtime.block_on(Helper::start(&program)).ok();
-                let mut retry_at = Instant::now() + RETRY_DELAY;
+                let mut retry_at = Instant::now();
                 while let Ok(request) = receiver.recv() {
                     if Instant::now() >= request.deadline {
                         let _ = request.reply.send(None);
                         continue;
                     }
-                    if helper.is_none() {
+                    if helper.is_none() && Instant::now() >= retry_at {
+                        retry_at = Instant::now() + RETRY_DELAY;
+                        helper = runtime.block_on(Helper::start(&program)).ok();
+                    }
+                    if helper.is_none() || Instant::now() >= request.deadline {
                         let _ = request.reply.send(None);
-                        if Instant::now() >= retry_at {
-                            helper = runtime.block_on(Helper::start(&program)).ok();
-                            retry_at = Instant::now() + RETRY_DELAY;
-                        }
                         continue;
                     }
                     let result = runtime.block_on(
@@ -83,10 +83,11 @@ impl Worker {
                         }
                     };
                     let _ = request.reply.send(value);
-                    if restart {
-                        std::thread::sleep(RETRY_DELAY);
-                        helper = runtime.block_on(Helper::start(&program)).ok();
+                    // Restart immediately on the first timeout. Limit repeated
+                    // crashes without sleeping through the next focus request.
+                    if restart && Instant::now() >= retry_at {
                         retry_at = Instant::now() + RETRY_DELAY;
+                        helper = runtime.block_on(Helper::start(&program)).ok();
                     }
                 }
             })?;
@@ -381,6 +382,18 @@ mod tests {
             assert_ne!(original[0], recovered[0]);
             assert_eq!(recovered[1], 42);
         }
+    }
+
+    #[test]
+    fn first_timeout_does_not_block_the_next_focus_request() {
+        let worker = Worker::start(fixture()).unwrap();
+        let original = await_healthy(&worker);
+        assert_eq!(worker.query(1), None);
+        let recovered = worker
+            .query(42)
+            .expect("first retry should use the replacement helper");
+        assert_ne!(original[0], recovered[0]);
+        assert_eq!(recovered[1], 42);
     }
 
     #[test]

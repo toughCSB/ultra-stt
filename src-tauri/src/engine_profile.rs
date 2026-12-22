@@ -1,6 +1,10 @@
 use crate::storage::AppConfig;
 use std::{sync::OnceLock, time::Duration};
 
+pub const GEMINI_ENGINE: &str = "gemini";
+pub fn online(mode: &str) -> bool {
+    matches!(mode, OPENAI_ENGINE | GEMINI_ENGINE)
+}
 pub const OPENAI_ENGINE: &str = "openai";
 pub const OPENAI_CREDENTIAL: &str = "openai-transcribe";
 pub const OPENAI_LLM_MODEL: &str = "gpt-6-luna";
@@ -13,6 +17,37 @@ pub const DESKTOP_MODELS: &[&str] = &[
     "grok-4.7",
 ];
 static OPENAI_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static LAST_OPENAI_ACTIVITY: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn note_openai_activity() {
+    *LAST_OPENAI_ACTIVITY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+/// Prime the same connection pool that both file transcription and Responses
+/// use. Only a bounded, unauthenticated HEAD can leave before the user stops.
+pub(crate) fn warm_openai_connection() {
+    let mut activity = LAST_OPENAI_ACTIVITY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if activity.is_some_and(|last| last.elapsed() < Duration::from_secs(45)) {
+        return;
+    }
+    *activity = Some(std::time::Instant::now());
+    drop(activity);
+    tokio::spawn(async {
+        let Ok(client) = openai_http_client() else {
+            return;
+        };
+        let _ = client
+            .head("https://api.openai.com/v1/audio/transcriptions")
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await;
+    });
+}
 
 pub fn is_openai_model(model: &str) -> bool {
     matches!(model, "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna")
@@ -46,15 +81,20 @@ impl AppConfig {
         active.llm_provider = match model {
             "claude-haiku-5-5" | "claude-sonnet-5-5" => "claude-cli",
             "grok-4.7" => "grok-cli",
-            _ if self.engine_mode == OPENAI_ENGINE => "openai",
+            _ if online(&self.engine_mode) => "openai",
             _ => "codex-cli",
         }
         .into();
         if active.llm_provider == "openai" {
             active.llm_base_url = "https://api.openai.com/v1".into();
         }
-        if self.engine_mode == OPENAI_ENGINE {
-            active.stt_provider = OPENAI_CREDENTIAL.to_string();
+        if online(&self.engine_mode) {
+            active.stt_provider = if self.engine_mode == GEMINI_ENGINE {
+                crate::stt::gemini_live::MODEL
+            } else {
+                OPENAI_CREDENTIAL
+            }
+            .to_string();
             active.stt_api_key.clear();
             active.stt_custom_api_key.clear();
             active.stt_custom_preset.clear();

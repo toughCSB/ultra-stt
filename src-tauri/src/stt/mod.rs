@@ -5,6 +5,7 @@ pub mod capabilities;
 pub mod cloud;
 pub mod config;
 pub mod deepgram;
+pub mod gemini_live;
 pub mod live_agreement;
 pub mod managed_audio;
 pub mod processing_budget;
@@ -110,6 +111,7 @@ pub fn create_provider(
                 None => Box::new(cloud::CloudSttProvider::new(api_base_url)),
             })
         }
+        gemini_live::MODEL => Ok(Box::new(gemini_live::Gemini::new(false, 0))),
         "assemblyai" => Ok(Box::new(assemblyai::AssemblyAiProvider::new())),
         "deepgram" => Ok(Box::new(deepgram::DeepgramProvider::new())),
         aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER => {

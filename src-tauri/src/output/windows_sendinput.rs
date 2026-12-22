@@ -74,12 +74,21 @@ impl Default for WindowsSendInputOptions {
 }
 
 pub struct WindowsSendInputOutput {
+    guard: super::OutputGuard,
     options: WindowsSendInputOptions,
 }
 
 impl WindowsSendInputOutput {
     pub fn new(options: WindowsSendInputOptions) -> Self {
-        Self { options }
+        Self {
+            options,
+            guard: Default::default(),
+        }
+    }
+
+    pub(super) fn guarded(mut self, guard: super::OutputGuard) -> Self {
+        self.guard = guard;
+        self
     }
 }
 
@@ -88,8 +97,9 @@ impl TextOutput for WindowsSendInputOutput {
     async fn type_text(&self, text: &str) -> Result<InsertResult, AppError> {
         let text = text.to_string();
         let options = self.options;
+        let guard = self.guard.clone();
         tokio::task::spawn_blocking(move || {
-            let result = type_unicode_chunk_with_options(&text, options);
+            let result = type_unicode_chunk_with_options(&text, options, &guard);
             let insert_result = map_sendinput_result(&text, result);
             if insert_result.status == super::InsertStatus::Failed {
                 Err(AppError::Output(format!(
@@ -134,6 +144,7 @@ pub fn map_sendinput_result(text: &str, result: Result<usize, TypeError>) -> Ins
 fn type_unicode_chunk_with_options(
     text: &str,
     options: WindowsSendInputOptions,
+    guard: &super::OutputGuard,
 ) -> Result<usize, TypeError> {
     if text.is_empty() {
         return Ok(0);
@@ -151,6 +162,12 @@ fn type_unicode_chunk_with_options(
             continue;
         }
 
+        if sent_in_chunk == 0 && !guard.permits() {
+            return Err(partial_or_original(
+                typed_chars,
+                TypeError::SendInputFailed("Output cancelled or target changed".into()),
+            ));
+        }
         let result = if ch == '\n' {
             send_newline(options.newline_mode)
         } else if ch == '\t' {
@@ -166,7 +183,9 @@ fn type_unicode_chunk_with_options(
         typed_chars += 1;
         sent_in_chunk += 1;
 
-        if sent_in_chunk >= SENDINPUT_CHUNK_CHARS && chars.peek().is_some() {
+        if (matches!(ch, '\t' | '\n') || sent_in_chunk >= SENDINPUT_CHUNK_CHARS)
+            && chars.peek().is_some()
+        {
             std::thread::sleep(std::time::Duration::from_millis(SENDINPUT_CHUNK_DELAY_MS));
             sent_in_chunk = 0;
         }
@@ -179,6 +198,7 @@ fn type_unicode_chunk_with_options(
 fn type_unicode_chunk_with_options(
     _text: &str,
     _options: WindowsSendInputOptions,
+    _guard: &super::OutputGuard,
 ) -> Result<usize, TypeError> {
     Err(TypeError::SendInputFailed(
         "Windows SendInput is only available on Windows".to_string(),

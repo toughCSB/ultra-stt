@@ -167,6 +167,29 @@ impl ContextDetectorHandle {
     }
 
     pub fn snapshot_for_recording_enabled(&self, enabled: bool) -> RecordingContext {
+        self.snapshot_with_target(enabled, self.capture_recording_target())
+    }
+
+    // Capture before any UI event or settings await can shift the active window.
+    pub(crate) fn capture_recording_target(&self) -> TargetAppGuard {
+        self.source.current_target_guard().unwrap_or_else(|| {
+            if self.source.requires_focus_guard() {
+                return TargetAppGuard::unavailable();
+            }
+            let cached = self.cached.read().unwrap_or_else(|e| e.into_inner());
+            if cached.target_guard.focus_required {
+                TargetAppGuard::unavailable()
+            } else {
+                cached.target_guard.clone()
+            }
+        })
+    }
+
+    pub(crate) fn snapshot_with_target(
+        &self,
+        enabled: bool,
+        target_guard: TargetAppGuard,
+    ) -> RecordingContext {
         let cached = self
             .cached
             .read()
@@ -177,7 +200,6 @@ impl ContextDetectorHandle {
         } else {
             fallback_for_profile(&cached.snapshot.profile)
         };
-        let target_guard = cached.target_guard.clone();
         let mapped_scene_id = if enabled && !stale {
             cached.mapped_scene_id.clone()
         } else {
@@ -199,15 +221,6 @@ impl ContextDetectorHandle {
             None
         };
         drop(cached);
-
-        // A stale cached target must never authorize insertion after focus lookup fails.
-        let target_guard = self.source.current_target_guard().unwrap_or_else(|| {
-            if self.source.requires_focus_guard() || target_guard.focus_required {
-                TargetAppGuard::unavailable()
-            } else {
-                target_guard
-            }
-        });
 
         let generation = self.candidate_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let next_candidate = candidate_template.map(|mut candidate| {
@@ -289,11 +302,20 @@ impl ContextDetectorHandle {
         if expected.is_empty() {
             return true;
         }
-        let current = self.source.current_target_guard().or_else(|| {
-            self.source
+        let mut current = self.source.current_target_guard();
+        if expected.focus_required {
+            // An activation transition can briefly leave no foreground or focused child.
+            // Only an already known, exact field can pass a second check.
+            if should_resample_focus(expected, current.as_ref()) {
+                std::thread::sleep(Duration::from_millis(32));
+                current = self.source.current_target_guard();
+            }
+        } else if current.is_none() {
+            current = self
+                .source
                 .collect()
-                .map(|signals| TargetAppGuard::from(&signals))
-        });
+                .map(|signals| TargetAppGuard::from(&signals));
+        }
         let matches = current
             .as_ref()
             .is_some_and(|current| expected.matches(current));
@@ -454,6 +476,19 @@ fn refresh_context(
     };
 }
 
+fn should_resample_focus(expected: &TargetAppGuard, current: Option<&TargetAppGuard>) -> bool {
+    if !cfg!(windows)
+        || !expected.focus_required
+        || expected.target_focus.is_none()
+        || expected.target_window.is_none()
+    {
+        return false;
+    }
+    // The Windows source already retries a slow UIA query. Do not loop on it.
+    // A missing foreground window is distinct from a different, known target.
+    current.is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -570,6 +605,36 @@ mod tests {
             ..TargetAppGuard::default()
         });
         assert!(!handle.target_still_matches_now(&snapshot.target_guard));
+    }
+
+    #[test]
+    fn target_is_frozen_before_settings_or_ui_can_change_focus() {
+        let source = Arc::new(FakeSource::new(None));
+        source.strict_focus.store(true, Ordering::SeqCst);
+        let handle = detector(source.clone());
+        let original = TargetAppGuard {
+            process_id: Some(22),
+            target_window: Some(30),
+            target_focus: Some(
+                crate::app_detector::types::FocusIdentity::WindowsUiAutomation(vec![1, 2]),
+            ),
+            focus_required: true,
+            ..Default::default()
+        };
+        *source.fast_guard.lock().unwrap() = Some(original.clone());
+        let captured = handle.capture_recording_target();
+        let mut other = original.clone();
+        other.target_focus =
+            Some(crate::app_detector::types::FocusIdentity::WindowsUiAutomation(vec![1, 3]));
+        *source.fast_guard.lock().unwrap() = Some(other);
+        let context = handle.snapshot_with_target(false, captured);
+        assert_eq!(context.target_guard, original);
+        assert!(!handle.target_still_matches_now(&context.target_guard));
+        assert!(!should_resample_focus(
+            &original,
+            source.fast_guard.lock().unwrap().as_ref()
+        ));
+        assert!(!should_resample_focus(&TargetAppGuard::unavailable(), None));
     }
 
     #[test]

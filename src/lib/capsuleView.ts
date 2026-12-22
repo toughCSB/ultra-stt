@@ -22,6 +22,8 @@ export interface CapsuleViewInput {
   capsuleExpanded: boolean
   capsuleAutoHide: boolean
   liveTyping: boolean
+  smartAvailable?: boolean
+  quickStyle?: string | null
 }
 
 export interface CapsuleView {
@@ -58,8 +60,17 @@ export function deriveCapsuleView(input: CapsuleViewInput): CapsuleView {
       : hasError
         ? 'error'
         : input.pipelineState
+  const blue = input.smartAvailable
+    ? !input.liveTyping || Boolean(input.quickStyle)
+    : input.liveTyping
   const tone: CapsuleTone =
-    state === 'error' ? 'error' : state === 'idle' ? 'idle' : input.liveTyping ? 'live' : 'active'
+    state === 'error'
+      ? 'error'
+      : state === 'idle'
+        ? 'idle'
+        : blue && state !== 'recovery'
+          ? 'live'
+          : 'active'
   const shell = getCapsuleShellSize(
     input.pipelineState,
     input.capsuleExpanded,

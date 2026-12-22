@@ -65,6 +65,7 @@ vi.mock('../../../lib/tauri', () => ({
   stopAskFlow: vi.fn().mockResolvedValue(undefined),
   copyRecoveryEntry: vi.fn().mockResolvedValue(undefined),
   setPolishStyle: vi.fn().mockResolvedValue({ polish_style: 'original', polish_enabled: true }),
+  chooseQuickStyle: vi.fn().mockResolvedValue(undefined),
   switchRecordingMode: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -196,6 +197,19 @@ describe('Capsule flow states', () => {
     expect(screen.getByText('capsule.liveTyping')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'capsule.switchToStt' }))
     expect(switchRecordingMode).toHaveBeenLastCalledWith(false)
+  })
+
+  it('shows just four one-shot styles on the green Gemini capsule without restarting', async () => {
+    const { chooseQuickStyle } = await import('../../../lib/tauri')
+    useAppStore.setState({ pipelineState: 'recording', liveTyping: true, smartAvailable: true })
+    const { container } = render(<Capsule />)
+    expect(container.querySelector('.jelly-capsule-active')).not.toBeNull()
+    expect(container.querySelectorAll('.quick-styles button')).toHaveLength(4)
+    expect(screen.queryByText('settings.polishStyleOriginal')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'settings.polishStyleProfessional' }))
+    expect(chooseQuickStyle).toHaveBeenCalledWith('professional', true)
+    expect(switchRecordingMode).not.toHaveBeenCalled()
+    expect(abortRecording).not.toHaveBeenCalled()
   })
 
   it('cancels Ask on Escape', () => {

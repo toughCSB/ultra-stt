@@ -1,4 +1,4 @@
-//! macOS direct OpenAI key: plaintext in an owner-only app-local file.
+//! macOS direct API keys: separate plaintext files in an owner-only app-local directory.
 //! No Keychain access, implicit migration, CWD fallback or secret logging.
 #![cfg(target_os = "macos")]
 
@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 const NAME: &str = "openai-direct.json";
+const GOOGLE_NAME: &str = "google-gemini.key";
 const MAX_BYTES: u64 = 16 * 1024;
 // Darwin fcntl.h values, deliberately scoped to macOS.
 const O_NOFOLLOW: i32 = 0x0000_0100;
@@ -229,8 +230,12 @@ impl LocalStore {
     }
 
     fn open_existing(&self) -> Result<Option<File>> {
+        self.open_named(NAME)
+    }
+
+    fn open_named(&self, filename: &'static str) -> Result<Option<File>> {
         self.check_root()?;
-        let name = CString::new(NAME).expect("fixed name");
+        let name = CString::new(filename).expect("fixed name");
         let fd = unsafe {
             openat(
                 self.directory.as_raw_fd(),
@@ -250,8 +255,8 @@ impl LocalStore {
         Ok(Some(file))
     }
 
-    fn get(&self) -> Result<Option<String>> {
-        let Some(file) = self.open_existing()? else {
+    fn read_bytes(&self, filename: &'static str) -> Result<Option<Vec<u8>>> {
+        let Some(file) = self.open_named(filename)? else {
             return Ok(None);
         };
         let mut bytes = Vec::new();
@@ -261,6 +266,13 @@ impl LocalStore {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(failure());
         }
+        Ok(Some(bytes))
+    }
+
+    fn get(&self) -> Result<Option<String>> {
+        let Some(bytes) = self.read_bytes(NAME)? else {
+            return Ok(None);
+        };
         let encoded = String::from_utf8(bytes).map_err(|_| failure())?;
         crate::credentials::validate_local_openai_payload(&encoded)?;
         Ok(Some(encoded))
@@ -361,6 +373,11 @@ fn with_store<T>(operation: impl FnOnce(&LocalStore) -> Result<T>) -> Result<T> 
     operation(&store)
 }
 
+/// The Google key is provisioned separately. OpenAI operations must never modify it.
+pub(crate) fn google_key_bytes() -> Result<Option<Vec<u8>>> {
+    with_store(|store| store.read_bytes(GOOGLE_NAME))
+}
+
 pub fn get_encoded() -> Result<Option<String>> {
     with_store(LocalStore::get)
 }
@@ -385,6 +402,29 @@ mod tests {
     }
     fn payload(value: &str) -> String {
         serde_json::json!({"version":1,"secretKind":"apiKey","value":value,"updatedAt":"2026-11-18T00:00:00Z"}).to_string()
+    }
+
+    #[test]
+    fn google_key_is_independent_and_requires_private_regular_file() {
+        let profile = fixture();
+        let root = profile.join("private-credentials");
+        let store = LocalStore::new(root.clone()).unwrap();
+        let path = root.join(GOOGLE_NAME);
+        let sample = b"synthetic-google-credential";
+        store.set(&payload("openai-fixture")).unwrap();
+        assert!(store.read_bytes(GOOGLE_NAME).unwrap().is_none());
+        std::fs::write(&path, sample).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(store.read_bytes(GOOGLE_NAME).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(store.get().unwrap(), Some(payload("openai-fixture")));
+        store.remove().unwrap();
+        assert_eq!(store.read_bytes(GOOGLE_NAME).unwrap().unwrap(), sample);
+        let outside = profile.join("outside");
+        std::fs::rename(&path, &outside).unwrap();
+        symlink(&outside, path).unwrap();
+        assert!(store.read_bytes(GOOGLE_NAME).is_err());
+        std::fs::remove_dir_all(profile).unwrap();
     }
 
     #[test]

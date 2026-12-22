@@ -263,7 +263,13 @@ export function mergeBackupSettings(current: AppConfig, backup: unknown): AppCon
   const writable = next as unknown as Record<string, unknown>
   for (const key of SAFE_SCALAR_KEYS) {
     const incoming = backup[key]
-    if (key === 'engine_mode' && incoming !== 'existing' && incoming !== 'openai') continue
+    if (
+      key === 'engine_mode' &&
+      incoming !== 'existing' &&
+      incoming !== 'openai' &&
+      incoming !== 'gemini'
+    )
+      continue
     if (key === 'desktop_polish_model' && !isDesktopPolishModel(incoming)) continue
     if (typeof incoming === typeof current[key]) writable[key] = incoming
   }

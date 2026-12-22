@@ -610,6 +610,15 @@ async fn start_recording(state: tauri::State<'_, pipeline::PipelineHandle>) -> R
 }
 
 #[tauri::command]
+async fn choose_quick_style(
+    state: tauri::State<'_, pipeline::PipelineHandle>,
+    style: Option<String>,
+    recording: bool,
+) -> Result<(), String> {
+    state.choose_quick_style(style, recording).await
+}
+
+#[tauri::command]
 async fn stop_recording(state: tauri::State<'_, pipeline::PipelineHandle>) -> Result<(), String> {
     state.stop().await.map_err(|e| e.to_string())
 }
@@ -627,7 +636,7 @@ async fn switch_recording_mode(
     state.abort();
     state
         .start_with_options(pipeline::PipelineStartOptions {
-            live_typing: live,
+            route: pipeline::RecordingRoute::ExplicitLive(live),
             ..Default::default()
         })
         .await
@@ -1405,6 +1414,7 @@ pub fn run() {
             stop_recording,
             abort_recording,
             switch_recording_mode,
+            choose_quick_style,
             commands::ask::ask_anything,
             commands::ask::start_ask_dictation,
             commands::ask::stop_ask_dictation,
@@ -1440,6 +1450,7 @@ pub fn run() {
             commands::stt::cache_managed_stt_capability,
             commands::stt::clear_managed_stt_capability,
             commands::stt::test_stt_connection,
+            commands::engine::desktop_speech_options,
             commands::engine::test_engine_setup,
             commands::api_usage::get_api_usage_summary,
             commands::api_usage::reset_api_usage,

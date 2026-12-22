@@ -106,7 +106,7 @@ fn owned_profile(profile: &Path, default_profile: &Path, configured: &Path, run_
         == Some(run_id)
 }
 
-/// Invoked only by the ordinary batch Dictation hold-release branch.
+/// The stop edge is key-up in hold mode, or the second press in toggle mode.
 pub(crate) fn release(generation: u64) {
     let Some(trace) = TRACE.get() else { return };
     release_with(trace, generation, log);

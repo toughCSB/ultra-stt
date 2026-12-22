@@ -200,6 +200,15 @@ fn static_provider_capability(provider_id: &str) -> SttRecordingCapability {
             RecordingLimitSource::UnknownUpstream,
             "recordingLimits.reasons.unknownUpstream",
         ),
+        super::gemini_live::MODEL => capability(
+            provider_id,
+            SttTransport::Streaming,
+            600,
+            600,
+            None,
+            RecordingLimitSource::ProductSafety,
+            "recordingLimits.reasons.productSafety",
+        ),
         "deepgram" | "assemblyai" | "volcengine-doubao" | "aliyun-qwen3-asr" => capability(
             provider_id,
             SttTransport::Streaming,

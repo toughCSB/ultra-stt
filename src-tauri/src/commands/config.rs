@@ -84,7 +84,10 @@ fn prepare_config_for_save(mut config: storage::AppConfig) -> Result<storage::Ap
     if !crate::engine_profile::DESKTOP_MODELS.contains(&config.desktop_polish_model.as_str()) {
         return Err("Unsupported AI polishing model".into());
     }
-    if !matches!(config.engine_mode.as_str(), "existing" | "openai") {
+    if !matches!(
+        config.engine_mode.as_str(),
+        "existing" | "openai" | "gemini"
+    ) {
         return Err("Unsupported engine selection".to_string());
     }
     sync_hotkey_fields_before_save(&mut config);

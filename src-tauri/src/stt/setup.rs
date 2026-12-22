@@ -59,7 +59,14 @@ pub fn resolve_stt_setup(
     operation_id: Option<String>,
     now_unix_seconds: i64,
 ) -> Result<SttSetup, SttSetupError> {
-    let api_key = if config.stt_provider == CUSTOM_WHISPER_PROVIDER
+    // The shared key never enters generic config, a retry URL or a webview.
+    let gemini = config.stt_provider == super::gemini_live::MODEL;
+    let api_key = if gemini {
+        if config.engine_mode != crate::engine_profile::GEMINI_ENGINE {
+            return Err(SttSetupError::MissingApiKey);
+        }
+        String::new()
+    } else if config.stt_provider == CUSTOM_WHISPER_PROVIDER
         && config.stt_custom_preset == ULTRA_LOCAL_PRESET
     {
         String::new()
@@ -70,7 +77,7 @@ pub fn resolve_stt_setup(
             .stt_secret(config)
             .map_err(SttSetupError::SecretUnavailable)?
     };
-    if stt_provider_requires_api_key(&config.stt_provider) && api_key.is_empty() {
+    if !gemini && stt_provider_requires_api_key(&config.stt_provider) && api_key.is_empty() {
         return Err(SttSetupError::MissingApiKey);
     }
     let custom_whisper = if config.stt_provider == CUSTOM_WHISPER_PROVIDER {

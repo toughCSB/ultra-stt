@@ -87,7 +87,19 @@ impl SttProviders for AppSttProviders {
     ) -> Result<Box<dyn SttProvider>, AppError> {
         use crate::stt::{self, ultra_local};
 
+        if config.stt_provider == stt::gemini_live::MODEL {
+            if live_hints.is_none() && config.llm_provider == "openai" {
+                crate::engine_profile::warm_openai_connection();
+            }
+            return Ok(Box::new(stt::gemini_live::Gemini::new(
+                live_hints.is_some(),
+                config.live_idle_stop_seconds,
+            )));
+        }
         let Some((dictionary, corrections)) = live_hints else {
+            if config.stt_provider == stt::config::OPENAI_TRANSCRIBE_PROVIDER {
+                crate::engine_profile::warm_openai_connection();
+            }
             return stt::create_provider(
                 &config.stt_provider,
                 custom_whisper,

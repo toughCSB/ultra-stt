@@ -11,7 +11,7 @@ pub struct ConnectionTestResult {
 
 fn selection_valid(kind: &str, engine: &str, model: &str) -> bool {
     matches!(kind, "stt" | "llm")
-        && matches!(engine, "existing" | "openai")
+        && matches!(engine, "existing" | "openai" | "gemini")
         && engine_profile::DESKTOP_MODELS.contains(&model)
 }
 
@@ -61,6 +61,12 @@ async fn check_openai(config: &storage::AppConfig, model: &str) -> Result<String
 }
 
 async fn check_stt(config: &storage::AppConfig) -> Result<String, String> {
+    if config.engine_mode == engine_profile::GEMINI_ENGINE {
+        crate::stt::gemini_live::probe()
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok("연결 성공 · Gemini Transcribe Live 1 인증 및 세션 연결 확인. 음성을 보내지 않았습니다.".into());
+    }
     if config.engine_mode == engine_profile::OPENAI_ENGINE {
         return check_openai(config, "gpt-transcribe").await;
     }
@@ -68,6 +74,12 @@ async fn check_stt(config: &storage::AppConfig) -> Result<String, String> {
         return Err("기존 Whisper 연결 설정을 확인해 주세요.".into());
     }
     if config.stt_custom_preset == "ultra-local" {
+        if crate::stt::ultra_local::cohere_available() {
+            crate::stt::ultra_local::transcribe(&[0; 3200], Some("ko"))
+                .await
+                .map_err(|_| "Cohere Transcribe 2 준비 실패. 모델 파일을 확인해 주세요.")?;
+            return Ok("연결 성공 · Cohere Transcribe 2 모델 로드와 무음 처리 확인".into());
+        }
         tokio::time::timeout(Duration::from_secs(130), crate::stt::ultra_local::warm())
             .await
             .map_err(|_| "로컬 음성 엔진 준비 시간이 초과됐습니다.")?
@@ -114,6 +126,14 @@ async fn check_stt(config: &storage::AppConfig) -> Result<String, String> {
         return Err("기존 서버의 연결 확인 응답이 올바르지 않습니다.".into());
     }
     Ok("연결 성공 · 기존 서버 통신·인증 확인. 실제 전사와 GPU 속도는 검사하지 않았습니다.".into())
+}
+
+#[tauri::command]
+pub fn desktop_speech_options() -> [bool; 2] {
+    [
+        crate::stt::gemini_live::available(),
+        crate::stt::ultra_local::cohere_available(),
+    ]
 }
 
 #[tauri::command]
@@ -180,8 +200,8 @@ pub async fn test_engine_setup(
 mod tests {
     use super::*;
     #[test]
-    fn only_two_engines_and_six_exact_models_can_be_probed() {
-        for engine in ["existing", "openai"] {
+    fn only_supported_engines_and_six_exact_models_can_be_probed() {
+        for engine in ["existing", "openai", "gemini"] {
             for model in engine_profile::DESKTOP_MODELS {
                 assert!(selection_valid("stt", engine, model));
                 assert!(selection_valid("llm", engine, model));

@@ -46,6 +46,7 @@ export function CapsuleStage({
   const showModeChip = useAppStore(
     (state) =>
       !state.liveTyping &&
+      !(state.smartAvailable && state.quickStyle) &&
       !state.contextMenuOpen &&
       !state.translationTargetMenuOpen &&
       !state.polishModeMenuOpen &&

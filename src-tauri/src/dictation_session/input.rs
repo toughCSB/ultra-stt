@@ -15,6 +15,7 @@ pub(crate) trait TextInput: Send + Sync {
         strategy: InsertionStrategy,
         clipboard: ClipboardOutputOptions,
         sendinput: WindowsSendInputOptions,
+        guard: crate::output::OutputGuard,
     ) -> Result<OutputOutcome, String>;
 
     /// Types one chunk directly (live typing and streamed polish).
@@ -23,6 +24,7 @@ pub(crate) trait TextInput: Send + Sync {
         chunk: &str,
         strategy: InsertionStrategy,
         sendinput: WindowsSendInputOptions,
+        guard: crate::output::OutputGuard,
     ) -> Result<InsertResult, String>;
 
     /// The text selected in the user's app, if any. Blocks while it copies the selection.
@@ -42,9 +44,17 @@ impl TextInput for SystemTextInput {
         strategy: InsertionStrategy,
         clipboard: ClipboardOutputOptions,
         sendinput: WindowsSendInputOptions,
+        guard: crate::output::OutputGuard,
     ) -> Result<OutputOutcome, String> {
-        crate::output::output_with_strategy(&self.app_handle, text, strategy, clipboard, sendinput)
-            .await
+        crate::output::output_with_strategy(
+            &self.app_handle,
+            text,
+            strategy,
+            clipboard,
+            sendinput,
+            guard,
+        )
+        .await
     }
 
     async fn insert_chunk(
@@ -52,8 +62,10 @@ impl TextInput for SystemTextInput {
         chunk: &str,
         strategy: InsertionStrategy,
         sendinput: WindowsSendInputOptions,
+        guard: crate::output::OutputGuard,
     ) -> Result<InsertResult, String> {
-        crate::output::output_stream_chunk(&self.app_handle, chunk, strategy, sendinput).await
+        crate::output::output_stream_chunk(&self.app_handle, chunk, strategy, sendinput, guard)
+            .await
     }
 
     fn selected_text(&self) -> Option<String> {

@@ -183,7 +183,9 @@ unsafe fn restore_process_window(
     if actual_pid != process_id || wm::GetAncestor(window, wm::GA_ROOT) != window {
         return false;
     }
-    wm::ShowWindow(window, wm::SW_RESTORE);
+    if wm::IsIconic(window) != 0 {
+        wm::ShowWindow(window, wm::SW_RESTORE);
+    }
     wm::SetForegroundWindow(window) != 0
 }
 
@@ -212,35 +214,52 @@ unsafe fn foreground_target_guard() -> Option<TargetAppGuard> {
     if process_id == 0 || thread_id == 0 {
         return None;
     }
-    let focus_window = focused_child_window(window, thread_id);
+    let focus_window = focused_child_window(window, thread_id)?;
     let alias = process_name(process_id);
+    let same_control = || {
+        let mut owner = 0;
+        wm::GetForegroundWindow() == window
+            && wm::GetWindowThreadProcessId(window, &mut owner) == thread_id
+            && owner == process_id
+            && focused_child_window(window, thread_id) == Some(focus_window)
+    };
     let focus = stable_focus_identity(
-        focus_window.filter(|hwnd| is_native_edit_control(*hwnd)),
+        is_native_edit_control(focus_window).then_some(focus_window),
         || super::uia_worker::focused_runtime_id(process_id),
+        same_control,
     );
-    // UIA may have blocked on a provider while the user changed windows/fields.
-    let still_same = wm::GetForegroundWindow() == window
-        && focused_child_window(window, thread_id) == focus_window;
     Some(TargetAppGuard {
         process_id: Some(process_id),
         native_identity: alias,
         target_window: Some(window as usize as u64),
-        target_focus: if still_same && focus_window.is_some() {
-            focus
-        } else {
-            None
-        },
+        target_focus: focus,
         focus_required: true,
     })
 }
 
 fn stable_focus_identity(
     native_edit: Option<u64>,
-    automation: impl FnOnce() -> Option<Vec<i32>>,
+    mut automation: impl FnMut() -> Option<Vec<i32>>,
+    same_control: impl Fn() -> bool,
 ) -> Option<FocusIdentity> {
-    native_edit
-        .map(FocusIdentity::WindowsControl)
-        .or_else(|| automation().map(FocusIdentity::WindowsUiAutomation))
+    if let Some(edit) = native_edit {
+        return same_control().then_some(FocusIdentity::WindowsControl(edit));
+    }
+    // One retry for a cold or restarting provider. Never follow a different
+    // window/control and never substitute an HWND for a missing UIA field ID.
+    let first = automation();
+    if !same_control() {
+        return None;
+    }
+    if let Some(id) = first {
+        return Some(FocusIdentity::WindowsUiAutomation(id));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(24));
+    if !same_control() {
+        return None;
+    }
+    let id = automation()?;
+    same_control().then_some(FocusIdentity::WindowsUiAutomation(id))
 }
 
 #[cfg(test)]
@@ -248,18 +267,74 @@ mod focus_tests {
     use super::*;
 
     #[test]
+    fn transient_provider_gap_only_retries_for_same_control() {
+        let mut calls = 0;
+        let focus = stable_focus_identity(
+            None,
+            || {
+                calls += 1;
+                (calls == 2).then_some(vec![7, 8])
+            },
+            || true,
+        );
+        assert_eq!(calls, 2);
+        assert_eq!(focus, Some(FocusIdentity::WindowsUiAutomation(vec![7, 8])));
+        let mut calls = 0;
+        assert_eq!(
+            stable_focus_identity(
+                None,
+                || {
+                    calls += 1;
+                    None
+                },
+                || false
+            ),
+            None
+        );
+        assert_eq!(calls, 1);
+        assert_eq!(
+            stable_focus_identity(None, || Some(vec![7, 8]), || false),
+            None
+        );
+        assert_eq!(
+            stable_focus_identity(Some(42), || unreachable!(), || false),
+            None
+        );
+    }
+
+    #[test]
+    fn provider_returning_after_a_field_switch_is_rejected() {
+        let checks = std::cell::Cell::new(0);
+        let mut reads = [None, Some(vec![7, 9])].into_iter();
+        let focus = stable_focus_identity(
+            None,
+            || reads.next().unwrap(),
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() < 3
+            },
+        );
+        assert_eq!(focus, None);
+        assert_eq!(checks.get(), 3);
+    }
+
+    #[test]
     fn native_edit_identity_does_not_depend_on_uia_availability() {
-        let focus = stable_focus_identity(Some(42), || panic!("Native edit must not query UIA"));
+        let focus = stable_focus_identity(
+            Some(42),
+            || panic!("Native edit must not query UIA"),
+            || true,
+        );
         assert_eq!(focus, Some(FocusIdentity::WindowsControl(42)));
-        assert_ne!(focus, stable_focus_identity(Some(43), || None));
+        assert_ne!(focus, stable_focus_identity(Some(43), || None, || true));
     }
 
     #[test]
     fn web_controls_require_their_exact_uia_identity() {
-        assert_eq!(stable_focus_identity(None, || None), None);
+        assert_eq!(stable_focus_identity(None, || None, || true), None);
         assert_ne!(
-            stable_focus_identity(None, || Some(vec![1, 2])),
-            stable_focus_identity(None, || Some(vec![1, 3])),
+            stable_focus_identity(None, || Some(vec![1, 2]), || true),
+            stable_focus_identity(None, || Some(vec![1, 3]), || true),
         );
     }
 }

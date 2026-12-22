@@ -208,7 +208,7 @@ export interface TranslationConfig {
 }
 
 export interface AppConfig {
-  engine_mode: 'existing' | 'openai'
+  engine_mode: 'existing' | 'openai' | 'gemini'
   desktop_polish_model: DesktopPolishModel
   stt_provider: SttProvider
   stt_api_key: string
@@ -279,6 +279,8 @@ interface AppState {
   setPipelineState: (state: PipelineState) => void
   activeVoiceMode: VoiceMode | null
   setActiveVoiceMode: (mode: VoiceMode | null) => void
+  quickStyle: PolishStyle | null
+  smartAvailable: boolean
   liveTyping: boolean
   setLiveTyping: (liveTyping: boolean) => void
 
@@ -906,6 +908,8 @@ export const useAppStore = create<AppState>((set) => ({
   setPipelineState: (pipelineState) => set({ pipelineState }),
   activeVoiceMode: null,
   setActiveVoiceMode: (activeVoiceMode) => set({ activeVoiceMode }),
+  quickStyle: null,
+  smartAvailable: false,
   liveTyping: false,
   setLiveTyping: (liveTyping) => set({ liveTyping }),
 

@@ -153,7 +153,9 @@ export function GeneralPane() {
         <div className="space-y-3">
           <ShortcutBindingList
             role="dictation"
-            label={t('settings.dictationHotkey')}
+            label={t(
+              config.engine_mode === 'gemini' ? 'settings.smartHotkey' : 'settings.dictationHotkey',
+            )}
             bindings={dictationBindings}
             otherBindings={otherBindingsFor('dictation')}
             required
@@ -191,7 +193,9 @@ export function GeneralPane() {
           />
           <ShortcutBindingList
             role="liveDictation"
-            label={t('settings.liveHotkey')}
+            label={t(
+              config.engine_mode === 'gemini' ? 'settings.qualityHotkey' : 'settings.liveHotkey',
+            )}
             bindings={liveBindings}
             otherBindings={otherBindingsFor('liveDictation')}
             required
@@ -230,10 +234,12 @@ export function GeneralPane() {
         />
       </Section>
 
-      <Section title={t('settings.liveTyping')}>
+      <Section
+        title={t(config.engine_mode === 'gemini' ? 'settings.smartTyping' : 'settings.liveTyping')}
+      >
         <p className="mb-2.5 rounded-[8px] border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-[12px] leading-relaxed text-text-secondary">
-          {t('settings.liveTypingHint', {
-            liveHotkey: liveHotkeyLabel,
+          {t(config.engine_mode === 'gemini' ? 'settings.smartHint' : 'settings.liveTypingHint', {
+            liveHotkey: config.engine_mode === 'gemini' ? config.hotkey : liveHotkeyLabel,
             wordHotkey: 'Ctrl+Alt+W',
           })}
         </p>

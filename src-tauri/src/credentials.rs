@@ -368,7 +368,7 @@ pub fn resolve_stt_config_secret<V: CredentialSecretReader>(
     config: &AppConfig,
     vault: &V,
 ) -> Result<String> {
-    if config.engine_mode == crate::engine_profile::OPENAI_ENGINE {
+    if crate::engine_profile::online(&config.engine_mode) {
         return Ok(vault
             .get_secret("stt", crate::engine_profile::OPENAI_CREDENTIAL)?
             .unwrap_or_default());
@@ -395,7 +395,7 @@ pub fn resolve_llm_config_secret<V: CredentialSecretReader>(
     config: &AppConfig,
     vault: &V,
 ) -> Result<String> {
-    if config.engine_mode == crate::engine_profile::OPENAI_ENGINE {
+    if crate::engine_profile::online(&config.engine_mode) {
         return if crate::engine_profile::is_openai_model(&config.desktop_polish_model) {
             resolve_stt_config_secret(config, vault)
         } else {

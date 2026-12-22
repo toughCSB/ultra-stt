@@ -1311,8 +1311,9 @@ pub async fn retry_recording_archive(
     validate_retry_destination(&config, allow_external)?;
     if config.stt_provider != crate::stt::config::CUSTOM_WHISPER_PROVIDER
         && config.stt_provider != crate::engine_profile::OPENAI_CREDENTIAL
+        && config.stt_provider != crate::stt::gemini_live::MODEL
     {
-        return Err("Retry requires the existing Whisper engine or GPT Transcribe. The original WAV remains available in the recovery folder.".into());
+        return Err("Retry requires a local engine, Gemini Live or GPT Transcribe. The original WAV remains available in the recovery folder.".into());
     }
     let token_store = app.state::<crate::SessionTokenStore>();
     let crate::stt::setup::SttSetup {
@@ -1350,6 +1351,11 @@ fn validate_retry_destination(
     config: &crate::storage::AppConfig,
     allow_external: Option<bool>,
 ) -> Result<(), String> {
+    if config.stt_provider == crate::stt::gemini_live::MODEL && allow_external != Some(true) {
+        return Err(
+            "Confirm sending this saved recording to Google; API usage charges may apply".into(),
+        );
+    }
     if config.stt_provider == crate::engine_profile::OPENAI_CREDENTIAL
         && allow_external != Some(true)
     {

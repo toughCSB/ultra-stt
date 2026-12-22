@@ -76,6 +76,7 @@ fn safe_model(value: &str) -> &'static str {
         "gpt-6.1-terra" => "gpt-6.1-terra",
         "gpt-6-luna" => "gpt-6-luna",
         "gpt-transcribe" => "gpt-transcribe",
+        "gemini-transcribe-live-1" => "gemini-transcribe-live-1",
         "whisper-1" => "whisper-1",
         "other" => "other",
         _ => "unknown",
@@ -202,12 +203,17 @@ pub fn priced_cost(stage: &str, model: &str, applied: &str, usage: ObservedUsage
         return None;
     }
     if stage == "stt"
-        && model == "gpt-transcribe"
+        && matches!(model, "gpt-transcribe" | "gemini-transcribe-live-1")
         && usage.duration_reported
         && usage.input_tokens == 0
         && usage.output_tokens == 0
     {
-        let result = usage.duration_seconds / 60.0 * 0.0045;
+        let rate = if model == "gemini-transcribe-live-1" {
+            0.0064
+        } else {
+            0.0045
+        };
+        let result = usage.duration_seconds / 60.0 * rate;
         return result.is_finite().then_some(result);
     }
     let multiplier = match applied {

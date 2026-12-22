@@ -120,6 +120,7 @@ pub fn check_keyboard_available() -> std::result::Result<(), String> {
 }
 
 pub struct KeyboardOutput {
+    guard: super::OutputGuard,
     #[cfg(target_os = "macos")]
     app_handle: tauri::AppHandle,
 }
@@ -130,14 +131,22 @@ impl KeyboardOutput {
         {
             Self {
                 app_handle: app_handle.clone(),
+                guard: Default::default(),
             }
         }
 
         #[cfg(not(target_os = "macos"))]
         {
             let _ = app_handle;
-            Self {}
+            Self {
+                guard: Default::default(),
+            }
         }
+    }
+
+    pub(super) fn guarded(mut self, guard: super::OutputGuard) -> Self {
+        self.guard = guard;
+        self
     }
 
     #[cfg(target_os = "macos")]
@@ -149,7 +158,8 @@ impl KeyboardOutput {
 
         app_handle
             .run_on_main_thread(move || {
-                let result = type_text_sync(&text);
+                let mut sent = 0;
+                let result = type_text_sync(&text, || false, &mut sent);
                 let _ = tx.send(result);
             })
             .map_err(|e| {
@@ -189,9 +199,39 @@ impl TextOutput for KeyboardOutput {
         #[cfg(not(target_os = "macos"))]
         {
             let text = text.to_string();
-            tokio::task::spawn_blocking(move || type_text_sync(&text))
-                .await
-                .map_err(|e| AppError::Output(format!("Spawn blocking error: {}", e)))??;
+            // A blocking OS call can outlive the async insertion after Esc.
+            // Closing the receiver prevents subsequent batches from being sent.
+            let (alive, receiver) = tokio::sync::oneshot::channel::<()>();
+            let guard = self.guard.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let mut sent = 0;
+                let blocked = std::cell::Cell::new(false);
+                let result = type_text_sync(
+                    &text,
+                    || {
+                        let stop = alive.is_closed() || !guard.permits();
+                        blocked.set(stop);
+                        stop
+                    },
+                    &mut sent,
+                );
+                (result, sent, blocked.get())
+            })
+            .await;
+            drop(receiver);
+            let (result, sent, blocked) =
+                result.map_err(|e| AppError::Output(format!("Spawn blocking error: {e}")))?;
+            // Once a prefix is in the receiving app, never replay it as a full paste.
+            if result.is_err() && sent != 0 {
+                return Ok(InsertResult::partially_inserted(
+                    InsertionStrategy::Keyboard,
+                    sent,
+                ));
+            }
+            if blocked {
+                return Ok(InsertResult::failed(InsertionStrategy::Keyboard));
+            }
+            result?;
             Ok(InsertResult::inserted(
                 InsertionStrategy::Keyboard,
                 chars_inserted,
@@ -204,7 +244,11 @@ impl TextOutput for KeyboardOutput {
     }
 }
 
-fn type_text_sync(text: &str) -> Result<(), AppError> {
+fn type_text_sync(
+    text: &str,
+    cancelled: impl Fn() -> bool,
+    sent: &mut usize,
+) -> Result<(), AppError> {
     #[cfg(target_os = "macos")]
     super::ensure_accessibility_trusted()?;
 
@@ -222,27 +266,50 @@ fn type_text_sync(text: &str) -> Result<(), AppError> {
     let mut enigo = Enigo::new(&Settings::default())
         .map_err(|e| AppError::Output(format!("Failed to create Enigo: {:?}", e)))?;
 
-    let lines: Vec<&str> = text.split('\n').collect();
-    for (i, line) in lines.iter().enumerate() {
-        if !line.is_empty() {
-            for chunk in line.chars().collect::<Vec<_>>().chunks(TYPE_CHUNK_SIZE) {
-                let s: String = chunk.iter().collect();
-                enigo
-                    .text(&s)
-                    .map_err(|e| AppError::Output(format!("Failed to type text: {:?}", e)))?;
-                std::thread::sleep(std::time::Duration::from_millis(TYPE_CHUNK_DELAY_MS));
-            }
-        }
-        if i < lines.len() - 1 {
+    write_batches(text, cancelled, |chunk| {
+        if let Some(s) = chunk {
+            enigo
+                .text(s)
+                .map_err(|e| AppError::Output(format!("Failed to type text: {e:?}")))?;
+        } else {
             enigo
                 .key(Key::Shift, Direction::Press)
                 .map_err(|e| AppError::Output(format!("Key error: {:?}", e)))?;
-            enigo
-                .key(Key::Return, Direction::Click)
-                .map_err(|e| AppError::Output(format!("Key error: {:?}", e)))?;
-            enigo
-                .key(Key::Shift, Direction::Release)
-                .map_err(|e| AppError::Output(format!("Key error: {:?}", e)))?;
+            let click = enigo.key(Key::Return, Direction::Click);
+            let release = enigo.key(Key::Shift, Direction::Release);
+            click
+                .and(release)
+                .map_err(|e| AppError::Output(format!("Key error: {e:?}")))?;
+        }
+        *sent += chunk.map_or(1, |s| s.chars().count());
+        Ok(())
+    })
+}
+
+/// None represents the existing Shift+Enter newline operation.
+fn write_batches(
+    text: &str,
+    cancelled: impl Fn() -> bool,
+    mut write: impl FnMut(Option<&str>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let mut lines = text.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let mut chars = line.chars().peekable();
+        while chars.peek().is_some() {
+            let chunk: String = chars.by_ref().take(TYPE_CHUNK_SIZE).collect();
+            if cancelled() {
+                return Err(AppError::Output("Keyboard output cancelled".into()));
+            }
+            write(Some(&chunk))?;
+            if !cfg!(target_os = "windows") || chars.peek().is_some() || lines.peek().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(TYPE_CHUNK_DELAY_MS));
+            }
+        }
+        if lines.peek().is_some() {
+            if cancelled() {
+                return Err(AppError::Output("Keyboard output cancelled".into()));
+            }
+            write(None)?;
         }
     }
 
@@ -354,6 +421,24 @@ fn macos_type_timeout(text: &str) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unicode_batches_keep_newlines_and_stop_after_cancellation() {
+        let rendered = std::cell::RefCell::new(String::new());
+        let message = format!(
+            "{}\n\n최서준, 137,500원. 취소하지 마세요.",
+            "가🧪".repeat(135)
+        );
+        let append = |part: Option<&str>| {
+            rendered.borrow_mut().push_str(part.unwrap_or("\n"));
+            Ok(())
+        };
+        write_batches(&message, || false, append).unwrap();
+        assert_eq!(*rendered.borrow(), message);
+        rendered.borrow_mut().clear();
+        assert!(write_batches(&message, || !rendered.borrow().is_empty(), append).is_err());
+        assert_eq!(*rendered.borrow(), "가🧪".repeat(TYPE_CHUNK_SIZE / 2));
+    }
 
     #[test]
     fn wayland_uses_wtype_when_installed() {

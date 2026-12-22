@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { useDesktopSpeech } from '../../hooks/useDesktopSpeech'
 import { Check, Cloud, Workflow } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
 import { EngineConnectionTest } from './EngineConnectionTest'
@@ -11,7 +12,13 @@ export function EnginePane() {
   const config = useAppStore((state) => state.config)
   const savedConfig = useAppStore((state) => state.savedConfig)
   const updateConfig = useAppStore((state) => state.updateConfig)
-  const selectedMode = config.engine_mode === 'openai' ? 'openai' : 'existing'
+  const { gemini, cohere } = useDesktopSpeech()
+  const local = cohere && config.stt_custom_preset === 'ultra-local'
+  const selectedMode = config.engine_mode
+  const engines: Array<typeof selectedMode> =
+    gemini || selectedMode === 'gemini' || savedConfig?.engine_mode === 'gemini'
+      ? ['gemini', 'openai', 'existing']
+      : ['existing', 'openai']
   const savedMode = savedConfig?.engine_mode
   const pendingSwitch = savedMode !== undefined && selectedMode !== savedMode
 
@@ -19,7 +26,8 @@ export function EnginePane() {
     <div className="space-y-5">
       <p className="text-[12px] text-text-secondary">{t('settings.engine.chooseHint')}</p>
       <div role="radiogroup" aria-label={t('settings.engineSelection')} className="grid gap-3">
-        {(['existing', 'openai'] as const).map((mode) => {
+        {engines.map((mode) => {
+          const display = mode === 'existing' && local ? 'cohere' : mode
           const isSelected = selectedMode === mode
           const isSaved = savedMode === mode
           const Icon = mode === 'existing' ? Workflow : Cloud
@@ -42,7 +50,7 @@ export function EnginePane() {
                 type="radio"
                 name="engine-mode"
                 value={mode}
-                aria-label={t(`settings.engine.${mode}Title`)}
+                aria-label={t(`settings.engine.${display}Title`)}
                 className="sr-only"
                 checked={isSelected}
                 onChange={() => updateConfig({ engine_mode: mode })}
@@ -60,7 +68,7 @@ export function EnginePane() {
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-[15px] font-semibold text-text-primary">
-                      {t(`settings.engine.${mode}Title`)}
+                      {t(`settings.engine.${display}Title`)}
                     </span>
                     {isSelected && (
                       <span className="rounded-full bg-bg-primary px-2 py-0.5 text-[11px] font-medium text-text-primary">
@@ -75,13 +83,13 @@ export function EnginePane() {
                     )}
                   </span>
                   <span className="mt-1 block text-[12px] text-text-secondary leading-relaxed">
-                    {t(`settings.engine.${mode}Description`)}
+                    {t(`settings.engine.${display}Description`)}
                   </span>
                   <span className="mt-3 block text-[12px] font-medium text-text-primary">
-                    {t(`settings.engine.${mode}Route`)}
+                    {t(`settings.engine.${display}Route`)}
                   </span>
                   <span className="mt-1 block text-[12px] text-text-secondary">
-                    {t(`settings.engine.${mode}Cost`)}
+                    {t(`settings.engine.${display}Cost`)}
                   </span>
                 </span>
               </span>
@@ -101,7 +109,7 @@ export function EnginePane() {
         <div className="rounded-[10px] border border-border bg-bg-secondary px-4 py-3 text-[12px] text-text-secondary space-y-2">
           <p className="font-medium text-text-primary">{t('settings.engine.existingConnection')}</p>
           <p>
-            {t('settings.engine.currentStt')}: {config.stt_provider}
+            {t('settings.engine.currentStt')}: {local ? 'Cohere Transcribe 2' : config.stt_provider}
           </p>
           <p>
             {t('settings.engine.selectedDesktopModel')}: {config.desktop_polish_model}
@@ -111,7 +119,11 @@ export function EnginePane() {
       ) : (
         <div className="space-y-3">
           <p className="text-[12px] text-text-secondary leading-relaxed">
-            {t('settings.engine.openaiCharges')}
+            {t(
+              selectedMode === 'gemini'
+                ? 'settings.engine.geminiCharges'
+                : 'settings.engine.openaiCharges',
+            )}
           </p>
           <OpenAiCredentialPanel />
         </div>

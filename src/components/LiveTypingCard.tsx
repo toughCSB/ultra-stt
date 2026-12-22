@@ -11,12 +11,17 @@ const IDLE_STOP_OPTIONS = ['0', '15', '30', '60', '120']
 export function LiveTypingCard() {
   const { t } = useTranslation()
   const config = useAppStore((s) => s.config)
+  const smart = useAppStore((s) => (s.savedConfig ?? s.config).engine_mode === 'gemini')
   const setConfig = useAppStore((s) => s.setConfig)
   const setSavedConfig = useAppStore((s) => s.setSavedConfig)
   const applyPersistedConfigPatch = useAppStore((s) => s.applyPersistedConfigPatch)
   const [saveFailed, setSaveFailed] = useState(false)
   const firstLive = config.hotkeys.liveBindings?.[0]
-  const liveHotkey = firstLive ? hotkeyFromBinding(firstLive) : defaultLiveHotkey()
+  const liveHotkey = smart
+    ? config.hotkey
+    : firstLive
+      ? hotkeyFromBinding(firstLive)
+      : defaultLiveHotkey()
 
   const saveIdleStop = async (seconds: number) => {
     const patch = { live_idle_stop_seconds: seconds }
@@ -36,20 +41,23 @@ export function LiveTypingCard() {
   }
 
   return (
-    <div className="jelly-card p-5 border border-orange-500/40">
+    <div className="jelly-card p-5 border border-accent/30">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-[13px] font-semibold">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-500 text-white">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-black">
             <Zap size={13} strokeWidth={2.6} fill="currentColor" />
           </span>
-          {t('settings.liveTyping')}
+          {t(smart ? 'settings.smartTyping' : 'settings.liveTyping')}
         </h3>
-        <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[11px] font-semibold text-orange-400">
+        <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
           {liveHotkey}
         </span>
       </div>
       <p className="mb-3 text-[12px] leading-relaxed text-text-secondary break-keep">
-        {t('settings.liveTypingHint', { liveHotkey, wordHotkey: 'Ctrl+Alt+W' })}
+        {t(smart ? 'settings.smartHint' : 'settings.liveTypingHint', {
+          liveHotkey,
+          wordHotkey: 'Ctrl+Alt+W',
+        })}
       </p>
       <p className="mb-1.5 text-[12px] text-text-tertiary">{t('settings.liveIdleStop')}</p>
       <SegmentedControl

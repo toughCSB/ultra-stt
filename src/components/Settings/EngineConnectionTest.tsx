@@ -7,7 +7,7 @@ import { testEngineSetup } from '../../lib/tauri'
 
 interface Props {
   kind: 'stt' | 'llm'
-  engineMode: 'existing' | 'openai'
+  engineMode: 'existing' | 'openai' | 'gemini'
   desktopPolishModel: DesktopPolishModel
   disabled?: boolean
 }

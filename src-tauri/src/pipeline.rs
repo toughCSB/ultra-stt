@@ -163,6 +163,7 @@ struct SttTaskControl {
     abort: Arc<Notify>,
     remote_polish: Arc<Mutex<Option<stt::RemotePolishOptions>>>,
     raw_transcript: Arc<Mutex<Option<String>>>,
+    full_transcript_saved: Arc<AtomicBool>,
     journal: Arc<Mutex<crate::recording_archive::RecordingJournal>>,
 }
 
@@ -556,6 +557,22 @@ fn spawn_streaming_insert_worker(context: StreamingInsertWorkerContext) -> Strea
     StreamingInsertWorker { sender, handle }
 }
 
+fn insertion_guard(
+    detector: &app_detector::ContextDetectorHandle,
+    expected: &TargetAppGuard,
+    session: &SessionClock,
+    generation: u64,
+) -> output::OutputGuard {
+    let session = session.clone();
+    let detector = detector.clone();
+    let expected = expected.clone();
+    output::OutputGuard::new(move || {
+        session.is_live(generation)
+            && (!cfg!(windows) || detector.target_still_matches_now(&expected))
+            && session.is_live(generation)
+    })
+}
+
 struct StreamingInsertWorkerContext {
     input: Arc<dyn TextInput>,
     session: SessionClock,
@@ -603,7 +620,17 @@ async fn run_streaming_insert_worker(
 
         report.attempted_chunks += 1;
         match input
-            .insert_chunk(&chunk, strategy, windows_sendinput_options)
+            .insert_chunk(
+                &chunk,
+                strategy,
+                windows_sendinput_options,
+                insertion_guard(
+                    &context_detector,
+                    &expected_target_guard,
+                    &session,
+                    session_id,
+                ),
+            )
             .await
         {
             Ok(insert_result)
@@ -678,8 +705,30 @@ fn latch_stt_task_error_if_active(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PipelineStartOptions {
     pub force_translate: bool,
-    /// Type recognised words into the target app while the user speaks (no AI polish).
-    pub live_typing: bool,
+    pub route: RecordingRoute,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RecordingRoute {
+    #[default]
+    Primary,
+    Secondary,
+    // The capsule requests a specific engine mode, independent of shortcut roles.
+    ExplicitLive(bool),
+}
+
+impl PipelineStartOptions {
+    fn uses_live_path(self, config: &storage::AppConfig) -> bool {
+        if self.force_translate {
+            return false;
+        }
+        let gemini = config.stt_provider == stt::gemini_live::MODEL;
+        match self.route {
+            RecordingRoute::Primary => gemini && !config.translate_enabled,
+            RecordingRoute::Secondary => !gemini,
+            RecordingRoute::ExplicitLive(enabled) => enabled,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -713,6 +762,23 @@ impl TranslationOperationState {
         self.phase = TranslationOperationPhase::Finalizing;
         self.target.clone()
     }
+}
+
+fn resolve_one_shot_polish(
+    config: &mut storage::AppConfig,
+    live: bool,
+    style: Option<&str>,
+) -> bool {
+    if config.stt_provider == stt::gemini_live::MODEL && !config.translate_enabled {
+        if let Some(style) = style {
+            config.polish_style = style.to_owned();
+            config.polish_enabled = true;
+            // The user explicitly chose a style, not a command on selected text.
+            config.selected_text_enabled = false;
+            return false;
+        }
+    }
+    live
 }
 
 fn apply_pipeline_start_options(
@@ -751,13 +817,14 @@ pub struct PipelineHandle {
     preloaded_app_ctx: Arc<Mutex<Option<RecordingContext>>>,
     preloaded_dictionary: Arc<Mutex<Option<Vec<String>>>>,
     preloaded_correction_rules: Arc<Mutex<Option<Vec<llm::CorrectionRule>>>>,
-    preloaded_selected_text: Arc<Mutex<Option<String>>>,
     preloaded_voice_mode: Arc<Mutex<Option<crate::voice_intent::VoiceMode>>>,
     cloud_operation_id: Arc<Mutex<Option<String>>>,
     recording_start: Arc<Mutex<Option<std::time::Instant>>>,
     active_translation_operation: Arc<Mutex<Option<TranslationOperationState>>>,
     /// Live typing session: words are typed while recording, and stop() skips polish.
     live_typing: Arc<AtomicBool>,
+    // Transient choice for one take. Never write the user's saved polish style.
+    quick_style: Arc<Mutex<Option<String>>>,
     live_insert_worker: Arc<Mutex<Option<StreamingInsertWorker>>>,
     shared_client: reqwest::Client,
     /// Serializes start()/stop() so that stop() waits for start() to finish
@@ -1417,12 +1484,12 @@ impl PipelineHandle {
             preloaded_app_ctx: Arc::new(Mutex::new(None)),
             preloaded_dictionary: Arc::new(Mutex::new(None)),
             preloaded_correction_rules: Arc::new(Mutex::new(None)),
-            preloaded_selected_text: Arc::new(Mutex::new(None)),
             preloaded_voice_mode: Arc::new(Mutex::new(None)),
             cloud_operation_id: Arc::new(Mutex::new(None)),
             recording_start: Arc::new(Mutex::new(None)),
             active_translation_operation: Arc::new(Mutex::new(None)),
             live_typing: Arc::new(AtomicBool::new(false)),
+            quick_style: Arc::new(Mutex::new(None)),
             live_insert_worker: Arc::new(Mutex::new(None)),
             shared_client,
             pipeline_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -1485,8 +1552,61 @@ impl PipelineHandle {
         self.set_state(PipelineState::Idle);
     }
 
+    pub(crate) async fn choose_quick_style(
+        &self,
+        style: Option<String>,
+        recording: bool,
+    ) -> Result<(), String> {
+        if !matches!(
+            style.as_deref(),
+            None | Some("minimal" | "clean" | "structured" | "professional")
+        ) {
+            return Err("Unknown quick style".into());
+        }
+        let generation = self.session.current();
+        let _lock = self.pipeline_lock.lock().await;
+        let expected = if recording {
+            PipelineState::Recording
+        } else {
+            PipelineState::Idle
+        };
+        let valid = if recording {
+            self.preloaded_config
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|c| c.stt_provider == stt::gemini_live::MODEL && !c.translate_enabled)
+        } else {
+            let c = self.load_config().await;
+            c.stt_provider == stt::gemini_live::MODEL && !c.translate_enabled
+        };
+        let mut choice = self.quick_style.lock().unwrap_or_else(|e| e.into_inner());
+        if !valid
+            || self.current_state() != expected
+            || !self.session.is_live(generation)
+            || (recording
+                && !self.live_typing.load(Ordering::SeqCst)
+                && (choice.is_none() || style.is_none()))
+        {
+            return Err("Recording changed before style selection".into());
+        }
+        *choice = style.clone();
+        self.events.send("pipeline:quick_style", style);
+        Ok(())
+    }
+
     fn set_state(&self, new_state: PipelineState) {
         if new_state == PipelineState::Idle {
+            if self
+                .quick_style
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .is_some()
+            {
+                self.events
+                    .send("pipeline:quick_style", Option::<String>::None);
+            }
             *self
                 .active_translation_operation
                 .lock()
@@ -1614,13 +1734,6 @@ impl PipelineHandle {
         }
     }
 
-    /// Capture selected text from the foreground app by simulating Ctrl+C / Cmd+C.
-    /// Must be called when no hotkey modifier keys are physically held down.
-    /// Called from async context via block_in_place, so std::thread::sleep is acceptable.
-    fn capture_selected_text(&self) -> Option<String> {
-        self.input.selected_text()
-    }
-
     async fn load_config(&self) -> storage::AppConfig {
         self.settings.load_config().await.effective_engine_config()
     }
@@ -1654,10 +1767,12 @@ impl PipelineHandle {
             return Ok(());
         }
         let session_id = self.session.begin();
+        let recording_target = self.context_detector.capture_recording_target();
+        if !self.session.is_live(session_id) {
+            return Ok(());
+        }
         self.events.capture_recording_monitor();
         self.set_state(PipelineState::Preparing);
-        self.live_typing
-            .store(options.live_typing, Ordering::SeqCst);
         *self
             .live_insert_worker
             .lock()
@@ -1672,6 +1787,31 @@ impl PipelineHandle {
 
         // P0-2: Load config BEFORE starting audio capture — fail fast on missing API key
         let config_data = apply_pipeline_start_options(self.load_config().await, options);
+        let smart_default = options.uses_live_path(&config_data);
+        let use_preset = if options.route == RecordingRoute::Primary
+            && smart_default
+            && config_data.stt_provider == stt::gemini_live::MODEL
+        {
+            self.quick_style
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+        } else {
+            if self
+                .quick_style
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .is_some()
+            {
+                self.events
+                    .send("pipeline:quick_style", Option::<String>::None);
+            }
+            false
+        };
+        // A style chosen before capture uses the original VERBATIM route.
+        let live_typing = smart_default && !use_preset;
+        self.live_typing.store(live_typing, Ordering::SeqCst);
         let voice_mode = if options.force_translate {
             crate::voice_intent::VoiceMode::Translate
         } else {
@@ -1690,13 +1830,13 @@ impl PipelineHandle {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(
             self.context_detector
-                .snapshot_for_recording_enabled(config_data.context_adaptation_enabled),
+                .snapshot_with_target(config_data.context_adaptation_enabled, recording_target),
         );
         let dict_words = self.stores.dictionary_words().await;
         let correction_rules = self.stores.correction_rules().await;
         // Live typing has no AI polish: the dictionary guides recognition and correction
         // rules are applied before each word is typed.
-        let live_hints = options.live_typing.then(|| {
+        let live_hints = live_typing.then(|| {
             let corrections = correction_rules
                 .iter()
                 .map(|rule| (rule.pattern.clone(), rule.replacement.clone()))
@@ -1860,9 +2000,12 @@ impl PipelineHandle {
             self.discard_prepared();
             return Ok(());
         }
+        self.events.send(
+            "pipeline:smart_available",
+            config_data.stt_provider == stt::gemini_live::MODEL,
+        );
         self.events.send("pipeline:voice_mode", voice_mode);
-        self.events
-            .send("pipeline:live_typing", options.live_typing);
+        self.events.send("pipeline:live_typing", live_typing);
         self.events
             .send("recording:deadline", recording_deadline.event);
 
@@ -1906,13 +2049,6 @@ impl PipelineHandle {
             }
         });
 
-        // Selected text will be captured in stop() after hotkey is released,
-        // so Ctrl+C simulation won't conflict with held keys.
-        *self
-            .preloaded_selected_text
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
-
         // STT streaming task — provider is already connected
         let events = self.events.clone();
         let accumulated = self.accumulated_text.clone();
@@ -1931,7 +2067,7 @@ impl PipelineHandle {
             }
         };
         // Live typing may deliver text before stop(); establish the privacy bound first.
-        if options.live_typing {
+        if live_typing {
             let pending = journal
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -1961,15 +2097,16 @@ impl PipelineHandle {
             abort: Arc::new(Notify::new()),
             remote_polish: Arc::new(Mutex::new(remote_polish_options(&config_data))),
             raw_transcript: Arc::new(Mutex::new(None)),
+            full_transcript_saved: Arc::new(AtomicBool::new(false)),
             journal,
         };
         *self.stt_session.lock().unwrap_or_else(|e| e.into_inner()) = Some(stt_control.clone());
         let session_ref = self.session.clone();
         let task_pipeline = self.clone();
         let stt_error_ref = self.stt_error.clone();
-        let live_session = options.live_typing;
+        let live_session = live_typing;
         let live_idle_stop_seconds = config_data.live_idle_stop_seconds;
-        let live_sender = if options.live_typing {
+        let live_sender = if live_typing && config_data.stt_provider != stt::gemini_live::MODEL {
             self.spawn_live_insert_worker(&config_data)
         } else {
             None
@@ -2040,11 +2177,14 @@ impl PipelineHandle {
                                 match disconnect_result {
                                     Some(Ok(Some(text))) => {
                                         if session_ref.is_live(stt_control.id) {
-                                            *stt_control.raw_transcript.lock().unwrap_or_else(|error| error.into_inner()) = provider.raw_transcript();
-                                            let original = provider.raw_transcript().unwrap_or_else(|| text.clone());
-                                            if let Err(error) = stt_control.journal.lock().unwrap_or_else(|error| error.into_inner()).save_transcript(&original) {
-                                                tracing::error!("Transcript checkpoint failed; original audio remains: {error}");
+                                            let raw = provider.raw_transcript();
+                                            let complete = raw.is_some() || accumulated.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+                                            let original = raw.as_deref().unwrap_or(&text);
+                                            match stt_control.journal.lock().unwrap_or_else(|error| error.into_inner()).save_transcript(original) {
+                                                Ok(()) => stt_control.full_transcript_saved.store(complete, Ordering::Release),
+                                                Err(error) => tracing::error!("Transcript checkpoint failed; original audio remains: {error}"),
                                             }
+                                            *stt_control.raw_transcript.lock().unwrap_or_else(|error| error.into_inner()) = raw;
                                             let mut acc = accumulated.lock().unwrap_or_else(|e| e.into_inner());
                                             acc.push_str(&text);
                                             let current = acc.clone();
@@ -2163,6 +2303,7 @@ impl PipelineHandle {
     }
 
     pub async fn stop(&self) -> Result<()> {
+        let stop_start = std::time::Instant::now();
         // Acquire pipeline_lock so we wait for start() to finish its setup
         // (load config, initialize audio and connect STT) before reading shared state.
         // Released before the long stt_done wait so start() isn't blocked 120s.
@@ -2184,46 +2325,7 @@ impl PipelineHandle {
             .unwrap_or_else(|error| error.into_inner())
             .as_mut()
             .map(TranslationOperationState::finalize);
-        let stop_start = std::time::Instant::now();
-
-        let original_target = self
-            .preloaded_app_ctx
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .as_ref()
-            .map(|context| context.target_guard.clone());
-        if let Some(target) = original_target {
-            self.restore_after_capsule_interaction(&target).await;
-        }
-
-        // Capture selected text now — hotkey is released so Ctrl+C won't conflict.
-        // Small delay to ensure hotkey modifiers are fully released (especially in toggle mode).
-        let config_data = self
-            .preloaded_config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_default();
         let live_typing = self.live_typing.load(Ordering::SeqCst);
-        // Live typing already wrote into the target; a Ctrl+C capture would copy that text.
-        let selected_text = if config_data.selected_text_enabled && !live_typing {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                SELECTED_TEXT_CAPTURE_DELAY_MS,
-            ))
-            .await;
-            tokio::task::block_in_place(|| self.capture_selected_text())
-        } else {
-            None
-        };
-        tracing::info!(
-            "Selected text result: len={}",
-            selected_text.as_deref().map(|s| s.len()).unwrap_or(0)
-        );
-        *self
-            .preloaded_selected_text
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = selected_text;
-
         let stt_control = self
             .stt_session
             .lock()
@@ -2237,8 +2339,7 @@ impl PipelineHandle {
                 remote_polish_options(&current_config);
         }
 
-        // Stop audio capture (this drops the channel, signaling STT task to stop)
-        {
+        let stop_capture = || {
             let mut handle = self.audio_handle.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref mut h) = *handle {
                 if let (Some(message), Some(control)) = (h.runtime_error(), stt_control.as_ref()) {
@@ -2257,9 +2358,8 @@ impl PipelineHandle {
                 h.stop();
             }
             *handle = None;
-        }
+        };
 
-        // P2-1: Pre-build LLM resources while waiting for STT
         let preloaded_config = self
             .preloaded_config
             .lock()
@@ -2271,9 +2371,31 @@ impl PipelineHandle {
         };
         config.polish_style = current_config.polish_style;
         config.polish_enabled = current_config.polish_enabled;
+        // A mid-take style change must not abort or replay the audio. Use the
+        // current turn's final transcript and run the existing editor once.
+        let live_typing = resolve_one_shot_polish(
+            &mut config,
+            live_typing,
+            self.quick_style
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_deref(),
+        );
         if let Some(target) = finalized_translation_target {
             config.translation.active_target = target.clone();
             config.target_lang = target;
+        }
+        // A direct file upload only needs the recorded bytes. Signal end of PCM
+        // now, before any UI lookup. Keep the original ordering for live typing
+        // (the last chunk may depend on focus) and other providers.
+        let overlap_selection = cfg!(target_os = "windows")
+            && !live_typing
+            && matches!(
+                config.stt_provider.as_str(),
+                stt::config::OPENAI_TRANSCRIBE_PROVIDER | stt::gemini_live::MODEL
+            );
+        if overlap_selection {
+            stop_capture();
         }
         let app_ctx = self
             .preloaded_app_ctx
@@ -2281,9 +2403,39 @@ impl PipelineHandle {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_else(|| {
-                self.context_detector
-                    .snapshot_for_recording_enabled(config.context_adaptation_enabled)
+                // Never adopt the stop-time window if the original snapshot was lost.
+                self.context_detector.snapshot_with_target(
+                    config.context_adaptation_enabled,
+                    TargetAppGuard::unavailable(),
+                )
             });
+        self.restore_after_capsule_interaction(&app_ctx.target_guard)
+            .await;
+        // A fallback copy shortcut still needs released modifiers. This wait now
+        // overlaps recognition and never restarts the recording or the upload.
+        let selected_text = if config.selected_text_enabled && !live_typing {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                SELECTED_TEXT_CAPTURE_DELAY_MS,
+            ))
+            .await;
+            if !self.session.is_live(generation) {
+                return Ok(());
+            }
+            tokio::task::block_in_place(|| {
+                self.context_detector
+                    .target_still_matches_now(&app_ctx.target_guard)
+                    .then(|| self.input.selected_text())
+                    .flatten()
+            })
+        } else {
+            None
+        };
+        if !overlap_selection {
+            stop_capture();
+        }
+        if !self.session.is_live(generation) {
+            return Ok(());
+        }
         let dictionary_words = self
             .preloaded_dictionary
             .lock()
@@ -2296,11 +2448,6 @@ impl PipelineHandle {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default();
-        let selected_text = self
-            .preloaded_selected_text
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
         let operation_id = self
             .cloud_operation_id
             .lock()
@@ -2360,7 +2507,12 @@ impl PipelineHandle {
         } else {
             crate::cursor_qa::stage(generation, crate::cursor_qa::Stage::SttComplete, None);
         }
-        if let Some(control) = &stt_control {
+        // Retry a failed checkpoint, or save the complete accumulated stream when
+        // disconnect() only supplied a suffix. Never fsync the same final twice.
+        if let Some(control) = stt_control
+            .as_ref()
+            .filter(|control| !control.full_transcript_saved.load(Ordering::Acquire))
+        {
             let original = control
                 .raw_transcript
                 .lock()
@@ -2960,6 +3112,7 @@ impl PipelineHandle {
                                                 &config.windows_sendinput_newline_mode,
                                             ),
                                         },
+                                        insertion_guard(&self.context_detector, &app_ctx.target_guard, &self.session, session_generation),
                                     )
                                     .await
                                     {
@@ -3122,8 +3275,14 @@ impl PipelineHandle {
                     selected_text_for_execution
                         .as_deref()
                         .is_some_and(|original| {
-                            tokio::task::block_in_place(|| self.input.selected_text())
-                                .is_some_and(|current| current.trim() == original.trim())
+                            tokio::task::block_in_place(|| {
+                                self.context_detector
+                                    .target_still_matches_now(&app_ctx.target_guard)
+                                    && self
+                                        .input
+                                        .selected_text()
+                                        .is_some_and(|current| current.trim() == original.trim())
+                            })
                         })
                 } else {
                     selected_text_has_content(selected_text_for_execution.as_deref())
@@ -3506,10 +3665,11 @@ impl PipelineHandle {
                                 &config.windows_sendinput_newline_mode,
                             ),
                     },
+                    insertion_guard(&self.context_detector, &app_ctx.target_guard, &self.session, session_generation),
                 )
                 .await
                 {
-                    Ok(result) if result.chars_inserted == suffix.chars().count() => {
+                    Ok(result) if result.status == output::InsertStatus::Inserted && result.chars_inserted == suffix.chars().count() => {
                         report.inserted_text.push_str(&suffix);
                     }
                     Ok(result) => {
@@ -3659,6 +3819,7 @@ impl PipelineHandle {
                             &config.windows_sendinput_newline_mode,
                         ),
                 },
+                output::OutputGuard::default(),
             )
             .await
         {
@@ -3764,6 +3925,11 @@ impl PipelineHandle {
             auto_paste: true,
         };
 
+        // Context detection can block in another application's accessibility
+        // provider. A cancelled result must not be sent when it returns.
+        if !self.session.is_live(session_generation) {
+            anyhow::bail!("Output session was cancelled");
+        }
         let mut output_outcome = match self
             .input
             .insert(
@@ -3775,6 +3941,16 @@ impl PipelineHandle {
                         output::windows_sendinput::WindowsSendInputNewlineMode::from_config_value(
                             &config.windows_sendinput_newline_mode,
                         ),
+                },
+                if strategy_uses_automated_input(effective_strategy) {
+                    insertion_guard(
+                        &self.context_detector,
+                        target_guard,
+                        &self.session,
+                        session_generation,
+                    )
+                } else {
+                    output::OutputGuard::default()
                 },
             )
             .await
@@ -3874,6 +4050,10 @@ impl PipelineHandle {
     /// Called after startup and whenever provider connection settings change.
     pub async fn pre_warm(&self) {
         let config = self.load_config().await;
+        if config.stt_provider == stt::config::OPENAI_TRANSCRIBE_PROVIDER {
+            crate::engine_profile::warm_openai_connection();
+            return;
+        }
         let warm_local_stt = cfg!(target_os = "windows")
             && is_managed_ultra_local_config(&config)
             && std::env::var_os("ULTRA_STT_ROOT")
@@ -4435,6 +4615,67 @@ mod tests {
     }
 
     #[test]
+    fn quick_style_changes_only_the_current_turn_without_double_transcription() {
+        let saved = storage::AppConfig {
+            engine_mode: "gemini".into(),
+            translate_enabled: false,
+            polish_style: "original".into(),
+            polish_enabled: false,
+            selected_text_enabled: true,
+            ..Default::default()
+        }
+        .effective_engine_config();
+        for style in ["minimal", "clean", "structured", "professional"] {
+            for live in [true, false] {
+                let mut turn = saved.clone();
+                assert!(!resolve_one_shot_polish(&mut turn, live, Some(style)));
+                assert!(turn.polish_enabled && !turn.selected_text_enabled);
+                assert_eq!(turn.polish_style, style);
+                assert_eq!(turn.stt_provider, saved.stt_provider);
+            }
+        }
+        let mut next = saved.clone();
+        assert!(resolve_one_shot_polish(&mut next, true, None));
+        assert_eq!(next.polish_style, "original");
+        assert!(!next.polish_enabled);
+        next.stt_provider = "other".into();
+        assert!(resolve_one_shot_polish(&mut next, true, Some("minimal")));
+    }
+
+    #[test]
+    fn gemini_swaps_only_the_shortcut_roles_and_preserves_explicit_switches() {
+        let primary = PipelineStartOptions::default();
+        let alternate = PipelineStartOptions {
+            route: RecordingRoute::Secondary,
+            ..primary
+        };
+        for (engine, smart_default) in [("gemini", true), ("openai", false), ("existing", false)] {
+            let mut cfg = storage::AppConfig {
+                engine_mode: engine.into(),
+                translate_enabled: false,
+                ..Default::default()
+            }
+            .effective_engine_config();
+            assert_eq!(primary.uses_live_path(&cfg), smart_default);
+            assert_eq!(alternate.uses_live_path(&cfg), !smart_default);
+            for enabled in [true, false] {
+                let explicit = PipelineStartOptions {
+                    route: RecordingRoute::ExplicitLive(enabled),
+                    ..primary
+                };
+                assert_eq!(explicit.uses_live_path(&cfg), enabled);
+            }
+            assert!(!PipelineStartOptions {
+                force_translate: true,
+                ..primary
+            }
+            .uses_live_path(&cfg));
+            cfg.translate_enabled = true;
+            assert!(!primary.uses_live_path(&cfg));
+        }
+    }
+
+    #[test]
     fn pipeline_start_options_force_translation_for_current_run_only() {
         let config = storage::AppConfig {
             translate_enabled: false,
@@ -4450,7 +4691,7 @@ mod tests {
             config.clone(),
             PipelineStartOptions {
                 force_translate: true,
-                live_typing: false,
+                route: RecordingRoute::Primary,
             },
         );
 
