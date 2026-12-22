@@ -9,6 +9,28 @@ public final class VoiceTests {
     private static int checks;
 
     public static void main(String[] args) {
+        for (String id : new String[]{"original", "smart", "", null, "bad"}) {
+            check(Modes.QUICK.equals(Modes.quickChoice(id)), "quick default, including old original position");
+        }
+        for (String style : new String[]{"minimal","clean","structured","professional"}) {
+            check(style.equals(Modes.quickChoice(style)), "explicit one-shot style");
+        }
+        check(Modes.label(Modes.QUICK).equals("초고속"), "quick mode accessible label");
+        check(EditorCompatibility.keepKeyboard("ai.nousresearch.hermes.mobile", null), "Hermes keeps the active input");
+        check(EditorCompatibility.keepKeyboard("com.google.android.googlequicksearchbox",
+                "com.google.android.googlequicksearchbox:id/assistant_robin_input_collapsed_text_half_sheet"), "Gemini sheet");
+        check(!EditorCompatibility.keepKeyboard("com.google.android.googlequicksearchbox", "search_box"), "ordinary search still hides");
+        String google = "com.google.android.googlequicksearchbox";
+        String sheet = google + ":id/assistant_robin_input_collapsed_text_half_sheet";
+        check(EditorCompatibility.geminiSheet(google, sheet), "only Gemini's pinned compose field");
+        check(!EditorCompatibility.geminiSheet("other", sheet), "same id belonging to different app");
+        check(!EditorCompatibility.geminiSheet(google, "search_box"), "unrelated editor");
+        check(EditorCompatibility.terminal("dev.herdr.app", 0x80001, -1), "Herdr terminal");
+        for (int t : new int[]{0, 1, 0x80081, 0x80091, 0x800e1, 0x12})
+            check(!EditorCompatibility.terminal("dev.herdr.app", t, -1), "unrecognized or sensitive editor");
+        check(!EditorCompatibility.terminal("other", 0x80001, -1), "never generalize terminal access");
+        check(!EditorCompatibility.terminal("dev.herdr.app", 0x80001, 2), "other form in same package");
+        check("한 줄 두 줄".equals(EditorCompatibility.terminalText("\t한 줄\r\n두 줄\u001b\n")), "no terminal control keys");
         check(BubblePlacement.manualMaxTop(32, 800) == 736,
                 "full-height floating IME window must not trap manual microphone movement");
         check(BubblePlacement.manualMaxTop(32, 800) > 56 + 200,
@@ -107,6 +129,11 @@ public final class VoiceTests {
         check(Engine.LEGACY.equals(Engine.normalize(null)) && Engine.LEGACY.equals(Engine.normalize("unknown")),
                 "existing engine remains the default");
         check(Engine.OPENAI.equals(Engine.normalize(Engine.OPENAI)), "direct engine selection is distinct");
+        String example = "synthetic-google-test-value";
+        check(Engine.validGoogleKeyFormat(example), "valid printable input");
+        check(!Engine.validGoogleKeyFormat("short") && !Engine.validGoogleKeyFormat(null), "incomplete input");
+        check(!Engine.validGoogleKeyFormat(example + "\nmore") && !Engine.validGoogleKeyFormat(example + "한"), "no header controls or Unicode substitution");
+        check(!Engine.validGoogleKeyFormat(example + " ") && !Engine.validGoogleKeyFormat(new String(new char[501]).replace('\0', 'a')), "reject spaces and oversized key");
         check(PolishPrompt.forMode("original").contains("Do not rephrase")
                 && PolishPrompt.forMode("minimal").contains("Do not rewrite")
                 && PolishPrompt.forMode("clean").contains("word-order")

@@ -194,7 +194,7 @@ final class BubbleView extends FrameLayout {
         String state = processing ? "음성 처리 중 · 잠시 기다려 주세요 · 길게 누른 채 드래그해 모드 변경"
                 : recording ? "녹음 중 · 눌러 녹음 종료 · 길게 누른 채 드래그해 모드 변경"
                 : "Ultra STT · 눌러 녹음 시작 · 바로 드래그해 위치 이동 · 길게 누르면 진동 후 모드 선택";
-        setContentDescription(Modes.LABELS[Modes.index(mode)] + " · " + state);
+        setContentDescription(Modes.label(mode) + " · " + state);
     }
 
     void progress(int seconds) {

@@ -83,14 +83,26 @@ final class DirectOpenAi {
 
     static String process(OkHttpClient client, String key, byte[] wav, String mode, boolean polish,
             AtomicBoolean cancelled, Consumer<Call> activeCall, Consumer<String> warning) throws Exception {
-        String raw = parseTranscription(execute(client, transcriptionRequest(key, wav), 1024 * 1024,
-                cancelled, activeCall));
+        return process(client, key, wav, mode, polish, cancelled, activeCall, warning, event -> {});
+    }
+
+    static String process(OkHttpClient client, String key, byte[] wav, String mode, boolean polish,
+            AtomicBoolean cancelled, Consumer<Call> activeCall, Consumer<String> warning,
+            Consumer<ApiUsageEvent> usage) throws Exception {
+        String raw = execute(client, transcriptionRequest(key, wav), 1024 * 1024,
+                ApiUsageEvent.TRANSCRIBE, cancelled, activeCall, usage);
+        return polishTranscript(client, key, raw, mode, polish, cancelled, activeCall, warning, usage);
+    }
+
+    static String polishTranscript(OkHttpClient client, String key, String raw, String mode, boolean polish,
+            AtomicBoolean cancelled, Consumer<Call> activeCall, Consumer<String> warning,
+            Consumer<ApiUsageEvent> usage) {
         if (!polish || cancelled.get()) {
             return raw;
         }
         try {
-            return parsePolish(execute(client, polishRequest(key, raw, mode), 256 * 1024,
-                    cancelled, activeCall));
+            return execute(client, polishRequest(key, raw, mode), 256 * 1024,
+                    ApiUsageEvent.POLISH, cancelled, activeCall, usage);
         } catch (Exception error) {
             if (!cancelled.get()) {
                 warning.accept("AI 다듬기에 실패하여 전사 원문을 그대로 입력합니다.");
@@ -99,8 +111,8 @@ final class DirectOpenAi {
         }
     }
 
-    private static String execute(OkHttpClient client, Request request, int limit,
-            AtomicBoolean cancelled, Consumer<Call> activeCall) throws Exception {
+    private static String execute(OkHttpClient client, Request request, int limit, String stage,
+            AtomicBoolean cancelled, Consumer<Call> activeCall, Consumer<ApiUsageEvent> usage) throws Exception {
         if (cancelled.get()) {
             throw new IOException("Cancelled");
         }
@@ -110,15 +122,34 @@ final class DirectOpenAi {
             call.cancel();
             throw new IOException("Cancelled");
         }
-        try (Response response = call.execute()) {
-            if (response.code() == 401 || response.code() == 403) {
-                throw new DirectError("OpenAI API 키를 확인해 주세요.");
+        boolean attempted = false;
+        boolean received = false;
+        String body = null;
+        String outcome = ApiUsageEvent.ERROR;
+        try {
+            attempted = true;
+            try (Response response = call.execute()) {
+                received = true;
+                // Error responses can contain usage too. Never persist the body itself.
+                try { body = HttpTransport.read(response.body(), limit); }
+                catch (java.io.IOException error) { if (response.code() == 200) throw error; }
+                if (response.code() == 401 || response.code() == 403) {
+                    throw new DirectError("OpenAI API 키를 확인해 주세요.");
+                }
+                if (response.code() != 200) {
+                    throw new DirectError("OpenAI 처리 오류 (HTTP " + response.code() + "). 잠시 후 다시 시도해 주세요.");
+                }
+                String result = ApiUsageEvent.POLISH.equals(stage) ? parsePolish(body) : parseTranscription(body);
+                outcome = ApiUsageEvent.SUCCESS;
+                return result;
             }
-            if (response.code() != 200) {
-                throw new DirectError("OpenAI 처리 오류 (HTTP " + response.code() + "). 잠시 후 다시 시도해 주세요.");
-            }
-            return HttpTransport.read(response.body(), limit);
         } finally {
+            if (attempted) {
+                try {
+                    usage.accept(received ? ApiUsageEvent.fromResponse(stage, outcome, body)
+                            : ApiUsageEvent.transportUnknown(stage));
+                } catch (RuntimeException ignored) { /* telemetry cannot affect transcription */ }
+            }
             activeCall.accept(null);
         }
     }

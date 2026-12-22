@@ -56,6 +56,8 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     private boolean writing;
     private String targetLostReason;
     private boolean connectionTarget;
+    private boolean terminalTarget;
+    private boolean geminiSheet;
     private boolean keyboardSuppressed;
     private int previousKeyboardMode;
     private long keyboardHideDeadline;
@@ -64,6 +66,18 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     private boolean destroyed;
     private long session;
     private String recordingEngine = Engine.LEGACY;
+    private GeminiLive live;
+    private boolean quickRecording;
+    private String currentStyle = Modes.QUICK;
+    private String nextStyle = Modes.QUICK;
+
+    boolean quickRecording() { return quickRecording; }
+
+    String displayedStyle() {
+        if (preferences == null) return "minimal";
+        if (guard.isActive()) return quickRecording ? currentStyle : preferences.mode();
+        return preferences.quickEnabled() ? nextStyle : preferences.mode();
+    }
     private int anchorX;
     private int anchorY;
     private final Rect safeDisplay = new Rect();
@@ -101,7 +115,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             @Override
             public void onStartInput(EditorInfo info, boolean restarting) {
                 super.onStartInput(info, restarting);
-                if (guard.isActive() && !writing && !preparingKeyboard && captured != null && info != capturedEditorInfo) {
+                if (guard.isActive() && !writing && !preparingKeyboard && captured != null && info != capturedEditorInfo && !geminiSheet) {
                     targetChanged("입력창이 바뀌었습니다.");
                 }
                 scheduleUpdate();
@@ -109,7 +123,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
 
             @Override
             public void onFinishInput() {
-                if (guard.isActive() && !writing && !preparingKeyboard) {
+                if (guard.isActive() && !writing && !preparingKeyboard && !geminiSheet) {
                     targetChanged("입력창이 닫혔습니다.");
                 }
                 super.onFinishInput();
@@ -120,7 +134,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             public void onUpdateSelection(int oldStart, int oldEnd, int newStart, int newEnd,
                     int candidatesStart, int candidatesEnd) {
                 super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candidatesStart, candidatesEnd);
-                if (guard.isActive() && !writing && original != null
+                if (guard.isActive() && !writing && original != null && !geminiSheet
                         && (TextInsertion.editorSelection(original, newStart) != selectionStart
                         || TextInsertion.editorSelection(original, newEnd) != selectionEnd)) {
                     targetChanged("커서가 이동했습니다.");
@@ -133,6 +147,11 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (destroyed || preferences == null) {
             return;
+        }
+        if (guard.isActive() && (terminalTarget || geminiSheet) && captured != null && !writing
+                && event.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED
+                && event.getWindowId() == captured.getWindowId()) {
+            targetChanged("입력 대상이 바뀌었습니다.");
         }
         if (preparingKeyboard && event.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             AccessibilityNodeInfo source = event.getSource();
@@ -184,6 +203,31 @@ public final class VoiceAccessibilityService extends AccessibilityService {
         return sameInputConnection();
     }
 
+    private boolean inputAllowed(EditorInfo info) {
+        if (info == null) return false;
+        int type = info.inputType & (android.text.InputType.TYPE_MASK_CLASS | android.text.InputType.TYPE_MASK_VARIATION);
+        return info.inputType != 0 && type != 0x81 && type != 0x91 && type != 0xe1 && type != 0x12;
+    }
+
+    // Herdr's native terminal exposes an IME connection without an editable node.
+    // Bind it to its focused app window, exact editor session and visible keyboard.
+    private boolean terminalHost(AccessibilityNodeInfo node) {
+        if (Build.VERSION.SDK_INT < 33 || node == null || node.isEditable() || node.isPassword()
+                || !samePackage(node, EditorCompatibility.HERDR)) return false;
+        InputMethod method = getInputMethod();
+        EditorInfo info = method == null ? null : method.getCurrentInputEditorInfo();
+        if (!inputAllowed(info) || !EditorCompatibility.terminal(info.packageName, info.inputType, info.fieldId)
+                || method.getCurrentInputConnection() == null) return false;
+        boolean focusedWindow = false;
+        boolean keyboard = false;
+        for (AccessibilityWindowInfo window : getWindows()) {
+            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) keyboard = true;
+            if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && window.isFocused()
+                    && window.getId() == node.getWindowId()) focusedWindow = true;
+        }
+        return focusedWindow && keyboard;
+    }
+
     private AccessibilityNodeInfo findEditor() {
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         KeyguardManager keyguard = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
@@ -218,6 +262,15 @@ public final class VoiceAccessibilityService extends AccessibilityService {
                 }
             }
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            for (AccessibilityWindowInfo window : visibleWindows) {
+                if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && window.isFocused()) {
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (terminalHost(root)) return root;
+                }
+            }
+        }
+        if (geminiSheet && captured != null && sameGeminiSheet()) return captured;
         return eligible(captured) ? captured : null;
     }
 
@@ -438,7 +491,8 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     private void prepareRecording() {
         String selectedEngine = preferences.engine();
         AccessibilityNodeInfo editor = findEditor();
-        if (!eligible(editor)) {
+        boolean terminal = terminalHost(editor);
+        if (!terminal && !eligible(editor)) {
             notice("입력창을 먼저 눌러 주세요. 비밀번호 칸에서는 사용할 수 없습니다.");
             return;
         }
@@ -447,9 +501,15 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             return;
         }
         try {
-            if (Engine.OPENAI.equals(selectedEngine)) {
+            if (preferences.quickEnabled()) {
+                if (preferences.googleKey().isEmpty()) {
+                    notice("Google 키를 확인해 주세요.");
+                    return;
+                }
+            } else if (Engine.OPENAI.equals(selectedEngine)) {
                 if (!preferences.hasOpenAiKey() || preferences.openAiKey().isEmpty()) {
-                    notice("OpenAI API 키를 Ultra STT 설정에서 저장해 주세요.");
+                    notice(preferences.hasGoogleKey() ? "설정에서 초고속을 켜거나 OpenAI 키를 저장해 주세요."
+                            : "Ultra STT 설정에서 Google 또는 OpenAI API 키를 저장해 주세요.");
                     return;
                 }
             } else {
@@ -462,18 +522,25 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             notice("선택한 엔진의 인증 정보를 다시 설정해 주세요.");
             return;
         }
+        geminiSheet = EditorCompatibility.geminiSheet(String.valueOf(editor.getPackageName()), editor.getViewIdResourceName());
+        terminalTarget = terminal;
         captured = AccessibilityNodeInfo.obtain(editor);
         if (Build.VERSION.SDK_INT >= 33) {
             InputMethod method = getInputMethod();
             EditorInfo info = method == null ? null : method.getCurrentInputEditorInfo();
             if (info != null && samePackage(captured, info.packageName)) {
+                if (!inputAllowed(info)) {
+                    releaseTarget();
+                    notice("보안 입력창에서는 녹음할 수 없습니다.");
+                    return;
+                }
                 capturedEditorInfo = info;
                 capturedConnection = method.getCurrentInputConnection();
             }
         }
-        original = TextInsertion.editorText(editor.getText(), editor.isShowingHintText());
-        selectionStart = TextInsertion.editorSelection(original, editor.getTextSelectionStart());
-        selectionEnd = TextInsertion.editorSelection(original, editor.getTextSelectionEnd());
+        original = terminal ? "" : TextInsertion.editorText(editor.getText(), editor.isShowingHintText());
+        selectionStart = terminal ? 0 : TextInsertion.editorSelection(original, editor.getTextSelectionStart());
+        selectionEnd = terminal ? 0 : TextInsertion.editorSelection(original, editor.getTextSelectionEnd());
         if (Build.VERSION.SDK_INT >= 33 && (selectionStart < 0 || selectionEnd < 0)) {
             SurroundingText actual = connectedText();
             if (actual != null && actual.getOffset() == 0) {
@@ -491,8 +558,16 @@ public final class VoiceAccessibilityService extends AccessibilityService {
         }
         session = guard.begin();
         recordingEngine = selectedEngine;
+        quickRecording = preferences.quickEnabled();
+        currentStyle = quickRecording ? quickStyle(nextStyle) : Modes.QUICK;
+        nextStyle = Modes.QUICK;
         targetLostReason = null;
         hideBubble();
+        if (EditorCompatibility.keepKeyboard(String.valueOf(editor.getPackageName()), editor.getViewIdResourceName())) {
+            // Hiding the IME closes the editor itself in these apps.
+            launchRecorder();
+            return;
+        }
         preparingKeyboard = true;
         keyboardHideDeadline = android.os.SystemClock.uptimeMillis() + 1500;
         hideKeyboardForRecording();
@@ -538,7 +613,22 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             cancelWork("입력창이 바뀌어 취소했습니다.");
             return;
         }
+        final GeminiLive stream = quickRecording ? new GeminiLive(Modes.QUICK.equals(currentStyle)) : null;
+        if (stream != null) {
+            live = stream;
+            try {
+                stream.connect(preferences.googleKey());
+            } catch (java.security.GeneralSecurityException | RuntimeException error) {
+                cancelWork("Google 연결을 시작하지 못했습니다. 키를 확인해 주세요.");
+                return;
+            }
+        }
         capture = new AudioCapture(new AudioCapture.Listener() {
+            @Override
+            public void onPcm(short[] samples, int count) {
+                if (stream != null) stream.audio(samples, count);
+            }
+
             @Override
             public void onAudio(byte[] wav) {
                 if (!guard.accepts(expected)) {
@@ -571,9 +661,13 @@ public final class VoiceAccessibilityService extends AccessibilityService {
                             }
                         }
                     };
-                    if (Engine.OPENAI.equals(selectedEngine)) {
+                    if (stream != null) {
+                        request = TranscriptionRequest.live(stream, preferences, currentStyle, listener,
+                                new ApiUsageStore(VoiceAccessibilityService.this));
+                    } else if (Engine.OPENAI.equals(selectedEngine)) {
                         request = TranscriptionRequest.direct(preferences.openAiKey(), preferences.mode(),
-                                preferences.polishEnabled(), wav, listener);
+                                preferences.polishEnabled(), wav, listener,
+                                new ApiUsageStore(VoiceAccessibilityService.this));
                     } else {
                         request = new TranscriptionRequest(preferences.endpoint(), preferences.serverAddress(),
                                 preferences.token(), preferences.mode(), preferences.polishEnabled(), wav, listener);
@@ -693,7 +787,39 @@ public final class VoiceAccessibilityService extends AccessibilityService {
         }
     }
 
+    // Gemini collapses its own IME on Activity.onPause. Only keep the original,
+    // visible editor in its exact window. Never follow another view by its ID.
+    private boolean sameGeminiSheet() {
+        if (captured == null || !captured.refresh() || !captured.isEditable() || captured.isPassword()
+                || !captured.isEnabled() || !captured.isVisibleToUser()
+                || !EditorCompatibility.geminiSheet(String.valueOf(captured.getPackageName()),
+                        captured.getViewIdResourceName())) return false;
+        boolean sameWindow = false;
+        for (AccessibilityWindowInfo window : getWindows()) {
+            if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                    && window.getId() == captured.getWindowId()) {
+                sameWindow = true;
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || !samePackage(root, captured.getPackageName().toString())) return false;
+                AccessibilityNodeInfo other = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (other != null && other.isEditable() && !captured.equals(other)) return false;
+            } else if ((window.isFocused() || window.isActive())
+                    && window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || !samePackage(root, getPackageName())) return false;
+            }
+        }
+        String current = TextInsertion.editorText(captured.getText(), captured.isShowingHintText());
+        return sameWindow && current.equals(original)
+                && TextInsertion.editorSelection(current, captured.getTextSelectionStart()) == selectionStart
+                && TextInsertion.editorSelection(current, captured.getTextSelectionEnd()) == selectionEnd;
+    }
+
     private boolean unchangedTarget() {
+        if (geminiSheet) return sameGeminiSheet();
+        if (terminalTarget) {
+            return captured != null && sameInputConnection() && terminalHost(captured);
+        }
         if (captured == null || !captured.refresh() || !eligible(captured)) {
             return false;
         }
@@ -752,16 +878,23 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             recoverResult(expected, text, "입력창을 확인하지 못했습니다.");
             return;
         }
+        if (terminalTarget) {
+            text = EditorCompatibility.terminalText(text);
+            if (text.isEmpty()) {
+                cancelWork("입력할 음성이 없습니다.");
+                return;
+            }
+        }
         writing = true;
         boolean inserted = false;
         try {
             if (Build.VERSION.SDK_INT >= 33) {
-                if (sameInputConnection()) {
+                if (!geminiSheet && sameInputConnection()) {
                     capturedConnection.commitText(text, 1, null);
                     inserted = true;
                 }
             }
-            if (!inserted && !connectionTarget) {
+            if (!inserted && (!connectionTarget || geminiSheet) && !terminalTarget) {
                 String updated = TextInsertion.replaceSelection(original, selectionStart, selectionEnd, text);
                 Bundle arguments = new Bundle();
                 arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated);
@@ -819,6 +952,8 @@ public final class VoiceAccessibilityService extends AccessibilityService {
         capturedEditorInfo = null;
         capturedConnection = null;
         connectionTarget = false;
+        terminalTarget = false;
+        geminiSheet = false;
     }
 
     void cancelWork(String message) {
@@ -832,6 +967,12 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     private void finishWork(String message, boolean delivered, RecoveryResult.Snapshot recovery) {
         boolean wasActive = guard.isActive();
         guard.invalidate();
+        if (live != null) {
+            live.cancel();
+            live = null;
+        }
+        currentStyle = Modes.QUICK;
+        quickRecording = false;
         targetLostReason = null;
         preparingKeyboard = false;
         launchingRecorder = false;
@@ -886,7 +1027,11 @@ public final class VoiceAccessibilityService extends AccessibilityService {
 
     void selectRecordingMode(String mode) {
         if (guard.isActive() && !sending) {
-            preferences.mode(Modes.IDS[Modes.index(mode)]);
+            if (quickRecording) {
+                currentStyle = quickStyle(mode);
+            } else {
+                preferences.mode(Modes.IDS[Modes.index(mode)]);
+            }
             refreshBubble();
         }
     }
@@ -904,7 +1049,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     }
 
     void refreshBubble() {
-        String mode = preferences == null ? "minimal" : preferences.mode();
+        String mode = displayedStyle();
         if (bubble != null) {
             bubble.update(capture != null && !sending, sending, mode);
         }
@@ -935,7 +1080,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
                 safeDisplay.top, safeDisplay.bottom - height));
         radialCenterY = y + Ui.dp(this, 146);
         palette = new RadialModeView(this, radialCenterX - x, radialCenterY - y,
-                radialRight, preferences.mode(), this::chooseMode);
+                radialRight, displayedStyle(), preferences.quickEnabled(), this::chooseMode);
         try {
             windows.addView(palette, overlayParams(width, height, x, y));
         } catch (WindowManager.BadTokenException error) {
@@ -943,9 +1088,22 @@ public final class VoiceAccessibilityService extends AccessibilityService {
         }
     }
 
+    private String quickStyle(String mode) {
+        String choice = Modes.quickChoice(mode);
+        if (!Modes.QUICK.equals(choice) && !preferences.hasOpenAiKey()) {
+            notice("스타일 다듬기는 OpenAI 키가 필요합니다. 초고속을 유지합니다.");
+            return Modes.QUICK;
+        }
+        return choice;
+    }
+
     private void chooseMode(int index) {
         if (index >= 0 && index < Modes.IDS.length) {
-            preferences.mode(Modes.IDS[index]);
+            if (preferences.quickEnabled()) {
+                nextStyle = quickStyle(Modes.IDS[index]);
+            } else {
+                preferences.mode(Modes.IDS[index]);
+            }
         }
         closePalette();
         refreshBubble();

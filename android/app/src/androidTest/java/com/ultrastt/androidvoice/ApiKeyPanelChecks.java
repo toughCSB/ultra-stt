@@ -62,6 +62,15 @@ public final class ApiKeyPanelChecks extends Instrumentation {
         store.value = null;
         panel = new ApiKeyPanel(getTargetContext(), store);
         require(input(panel) != null && text(panel, "✓ 저장 완료") == null, "First use shows editor without false saved claim");
+        panel = new ApiKeyPanel(getTargetContext(), store, "Google Gemini");
+        require(text(panel, "Google Gemini API 키") != null && !input(panel).isSaveEnabled(), "Google editor does not persist a draft");
+        input(panel).setText("fake-google-test-only");
+        text(panel, "API 키 저장").performClick();
+        require(input(panel) == null && text(panel, "✓ 저장 완료") != null, "Google saving locks editor");
+        text(panel, "API 키 수정").performClick();
+        require(input(panel).length() == 0, "Google replacement cannot reveal stored key");
+        text(panel, "수정 취소").performClick();
+        require(input(panel) == null && store.saves == 1, "Google cancellation preserves key");
     }
 
     private EditText input(View view) {

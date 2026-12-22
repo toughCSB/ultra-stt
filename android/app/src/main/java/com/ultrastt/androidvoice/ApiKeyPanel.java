@@ -25,11 +25,15 @@ final class ApiKeyPanel extends LinearLayout {
     private boolean editing;
 
     ApiKeyPanel(Context context, Store store) {
+        this(context, store, "OpenAI");
+    }
+
+    ApiKeyPanel(Context context, Store store, String provider) {
         super(context);
         this.store = store;
         setOrientation(VERTICAL);
         setSaveEnabled(false);
-        addView(Ui.text(context, "OpenAI API 키", 17, true));
+        addView(Ui.text(context, provider + " API 키", 17, true));
         savedPanel = Ui.column(context, 16);
         savedPanel.setBackground(Ui.background(context, Ui.PANEL, true));
         TextView saved = Ui.text(context, "✓ 저장 완료", 20, true);
@@ -42,10 +46,11 @@ final class ApiKeyPanel extends LinearLayout {
         addView(savedPanel, Ui.block(context));
         editPanel = Ui.column(context, 0);
         input = new EditText(context);
-        input.setHint("OpenAI API 키 입력");
-        input.setContentDescription("OpenAI API 키 입력");
+        input.setHint(provider + " API 키 입력");
+        input.setContentDescription(provider + " API 키 입력");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         input.setSingleLine(true);
+        input.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         input.setTextColor(Ui.TEXT);
         input.setHintTextColor(Ui.MUTED);
         input.setSaveEnabled(false);
@@ -65,8 +70,10 @@ final class ApiKeyPanel extends LinearLayout {
         editPanel.addView(cancel, Ui.block(context));
         remove = Ui.button(context, "저장된 API 키 삭제");
         remove.setOnClickListener(view -> new android.app.AlertDialog.Builder(context)
-                .setTitle("저장된 API 키를 삭제할까요?")
-                .setMessage("삭제하면 다시 키를 저장할 때까지 OpenAI 직접 연결을 사용할 수 없습니다. 기존 엔진 연결은 유지됩니다.")
+                .setTitle(provider + " API 키를 삭제할까요?")
+                .setMessage("OpenAI".equals(provider)
+                        ? "OpenAI 전사와 다듬기를 중지합니다. Google 키와 PC 연결 설정은 유지됩니다."
+                        : "초고속이 꺼집니다. OpenAI 키가 저장돼 있으면 다음 녹음부터 음성을 OpenAI로 보냅니다. PC 연결 설정은 유지됩니다.")
                 .setNegativeButton("취소", null)
                 .setPositiveButton("삭제", (dialog, which) -> clear())
                 .show());

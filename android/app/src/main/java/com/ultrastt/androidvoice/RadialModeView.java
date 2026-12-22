@@ -13,11 +13,13 @@ import java.util.function.IntConsumer;
 final class RadialModeView extends FrameLayout {
     private final ImageButton[] buttons = new ImageButton[5];
     private final TextView label;
+    private final String[] labels = Modes.LABELS.clone();
     private final int selected;
     private int highlighted = -1;
 
-    RadialModeView(Context context, float originX, float originY, boolean opensRight, String mode, IntConsumer choose) {
+    RadialModeView(Context context, float originX, float originY, boolean opensRight, String mode, boolean quick, IntConsumer choose) {
         super(context);
+        if (quick) labels[0] = "초고속";
         selected = Modes.index(mode);
         setClipChildren(false);
         setClipToPadding(false);
@@ -29,7 +31,7 @@ final class RadialModeView extends FrameLayout {
             button.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             int padding = Ui.dp(context, 9);
             button.setPadding(padding, padding, padding, padding);
-            button.setContentDescription(Modes.LABELS[index] + (index == selected ? " · 현재 선택" : ""));
+            button.setContentDescription(labels[index] + (index == selected ? " · 현재 선택" : ""));
             button.setOnClickListener(view -> choose.accept(position));
             float density = context.getResources().getDisplayMetrics().density;
             float centerX = originX + (float) RadialGeometry.x(index, opensRight) * density;
@@ -44,7 +46,7 @@ final class RadialModeView extends FrameLayout {
             button.setAlpha(0f);
             button.animate().translationX(0).translationY(0).alpha(1f).setDuration(140).start();
         }
-        label = Ui.text(context, Modes.LABELS[selected], 13, true);
+        label = Ui.text(context, labels[selected], 13, true);
         label.setGravity(Gravity.CENTER);
         LayoutParams textParams = new LayoutParams(Ui.dp(context, 88), Ui.dp(context, 42));
         textParams.leftMargin = Math.round(originX + Ui.dp(context, opensRight ? 8 : -96));
@@ -58,7 +60,7 @@ final class RadialModeView extends FrameLayout {
             performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
         }
         highlighted = index;
-        label.setText(index >= 0 ? Modes.LABELS[index] : Modes.LABELS[selected]);
+        label.setText(index >= 0 ? labels[index] : labels[selected]);
         for (int position = 0; position < buttons.length; position++) {
             boolean active = position == index;
             GradientDrawable background = new GradientDrawable();

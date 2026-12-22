@@ -31,7 +31,19 @@ final class TranscriptionRequest implements Runnable {
     private final boolean polish;
     private final byte[] wav;
     private final Listener listener;
+    private final ApiUsageStore usageStore;
     private volatile Call call;
+    private GeminiLive live;
+    private Preferences preferences;
+
+    static TranscriptionRequest live(GeminiLive stream, Preferences preferences, String mode,
+            Listener listener, ApiUsageStore usageStore) {
+        TranscriptionRequest task = new TranscriptionRequest("", mode, !Modes.QUICK.equals(mode),
+                new byte[0], listener, usageStore);
+        task.live = stream;
+        task.preferences = preferences;
+        return task;
+    }
 
     TranscriptionRequest(String endpoint, String address, String token, String mode, boolean polish,
             byte[] wav, Listener listener) {
@@ -43,9 +55,11 @@ final class TranscriptionRequest implements Runnable {
         this.polish = polish;
         this.wav = wav;
         this.listener = listener;
+        this.usageStore = null;
     }
 
-    private TranscriptionRequest(String key, String mode, boolean polish, byte[] wav, Listener listener) {
+    private TranscriptionRequest(String key, String mode, boolean polish, byte[] wav, Listener listener,
+            ApiUsageStore usageStore) {
         this.engine = Engine.OPENAI;
         this.endpoint = DirectOpenAi.TRANSCRIPTIONS;
         this.address = "";
@@ -54,14 +68,17 @@ final class TranscriptionRequest implements Runnable {
         this.polish = polish;
         this.wav = wav;
         this.listener = listener;
+        this.usageStore = usageStore;
     }
 
-    static TranscriptionRequest direct(String key, String mode, boolean polish, byte[] wav, Listener listener) {
-        return new TranscriptionRequest(key, mode, polish, wav, listener);
+    static TranscriptionRequest direct(String key, String mode, boolean polish, byte[] wav, Listener listener,
+            ApiUsageStore usageStore) {
+        return new TranscriptionRequest(key, mode, polish, wav, listener, usageStore);
     }
 
     void cancel() {
         cancelled.set(true);
+        if (live != null) live.cancel();
         Call active = call;
         if (active != null) {
             active.cancel();
@@ -140,8 +157,26 @@ final class TranscriptionRequest implements Runnable {
     private void runDirect() {
         try {
             java.util.concurrent.atomic.AtomicReference<String> warning = new java.util.concurrent.atomic.AtomicReference<>();
-            String text = DirectOpenAi.process(HttpTransport.openAiClient(), token, wav, mode, polish,
-                    cancelled, active -> call = active, warning::set);
+            String result;
+            if (live == null) {
+                result = DirectOpenAi.process(HttpTransport.openAiClient(), token, wav, mode, polish,
+                        cancelled, active -> call = active, warning::set, usageStore::record);
+            } else {
+                String raw = live.finish();
+                if (cancelled.get()) return;
+                result = raw;
+                if (polish) {
+                    try {
+                        String key = preferences.openAiKey();
+                        if (key.isEmpty()) throw new java.security.GeneralSecurityException();
+                        result = DirectOpenAi.polishTranscript(HttpTransport.openAiClient(), key, raw, mode, true,
+                                cancelled, active -> call = active, warning::set, usageStore::record);
+                    } catch (java.security.GeneralSecurityException error) {
+                        warning.set("OpenAI 키를 확인해 주세요. 전사 원문을 입력합니다.");
+                    }
+                }
+            }
+            String text = result;
             main.post(() -> {
                 if (!cancelled.get()) {
                     if (warning.get() != null) {
@@ -151,7 +186,8 @@ final class TranscriptionRequest implements Runnable {
                 }
             });
         } catch (Exception error) {
-            String message = error instanceof DirectOpenAi.DirectError ? error.getMessage()
+            String message = live != null ? (error instanceof java.io.IOException ? error.getMessage() : "Google 전사를 마치지 못했습니다.")
+                    : error instanceof DirectOpenAi.DirectError ? error.getMessage()
                     : error instanceof java.io.InterruptedIOException
                     ? "OpenAI 음성 처리 시간이 초과됐습니다. 다시 시도해 주세요."
                     : "OpenAI에 연결하거나 응답을 읽지 못했습니다. 네트워크를 확인해 주세요.";

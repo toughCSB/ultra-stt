@@ -353,7 +353,22 @@ public final class EditorChecks extends Instrumentation {
         RecordingPanelView panel = new RecordingPanelView(getContext(),
                 getContext().getDrawable(android.R.drawable.ic_btn_speak_now),
                 getContext().getDrawable(android.R.drawable.ic_btn_speak_now),
-                () -> stops[0]++, () -> cancels[0]++, value -> selected[0] = value);
+                false, () -> stops[0]++, () -> cancels[0]++, value -> selected[0] = value);
+        RecordingPanelView quick = new RecordingPanelView(getContext(),
+                getContext().getDrawable(android.R.drawable.ic_btn_speak_now),
+                getContext().getDrawable(android.R.drawable.ic_btn_speak_now),
+                true, () -> stops[0]++, () -> cancels[0]++, value -> selected[0] = value);
+        quick.update(true, false, Modes.QUICK);
+        require(findText(quick, "원문") == null, "Quick panel uses exactly four choices");
+        for (int i = 1; i < Modes.IDS.length; i++) {
+            findText(quick, Modes.LABELS[i]).performClick();
+            require(Modes.IDS[i].equals(selected[0]), "One-take style selection");
+            quick.update(true, false, selected[0]);
+            require(findText(quick, Modes.LABELS[i]).isSelected(), "Style selection visible");
+        }
+        require(stops[0] == 0 && cancels[0] == 0, "Changing style cannot restart or finish a take");
+        quick.update(false, true, selected[0]);
+        require(!findText(quick, "최소").isEnabled(), "Processing cannot change style");
         panel.update(true, false, "minimal");
         panel.progress(65);
         require(findText(panel, "01:05") != null, "Panel must show elapsed minutes and seconds");

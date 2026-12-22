@@ -101,11 +101,59 @@ final class Preferences {
     }
 
     String engine() {
-        return Engine.normalize(store.getString("engine", Engine.LEGACY));
+        return Engine.normalize(store.getString("engine", hasToken() ? Engine.LEGACY : Engine.OPENAI));
     }
 
     void engine(String value) {
         store.edit().putString("engine", Engine.normalize(value)).apply();
+    }
+
+    private static final String GOOGLE_KEY_ALIAS = "ultra-stt-google-live-v1";
+
+    boolean hasGoogleKey() {
+        return store.contains("google-live-data") && store.contains("google-live-iv");
+    }
+
+    boolean quickEnabled() {
+        return Engine.OPENAI.equals(engine()) && hasGoogleKey() && store.getBoolean("quick-enabled", true);
+    }
+
+    void quickEnabled(boolean enabled) {
+        store.edit().putBoolean("quick-enabled", enabled).apply();
+    }
+
+    String googleKey() throws GeneralSecurityException {
+        if (!hasGoogleKey()) return "";
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key(GOOGLE_KEY_ALIAS),
+                    new GCMParameterSpec(128, Base64.decode(store.getString("google-live-iv", ""), Base64.NO_WRAP)));
+            return new String(cipher.doFinal(Base64.decode(store.getString("google-live-data", ""), Base64.NO_WRAP)),
+                    StandardCharsets.US_ASCII);
+        } catch (IllegalArgumentException error) {
+            throw new GeneralSecurityException("Google 인증을 다시 설정해 주세요.");
+        }
+    }
+
+    void saveGoogleKey(String value) throws GeneralSecurityException {
+        String keyText = value.trim();
+        if (!Engine.validGoogleKeyFormat(keyText)) throw new GeneralSecurityException();
+        byte[] secret = keyText.getBytes(StandardCharsets.US_ASCII);
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key(GOOGLE_KEY_ALIAS));
+            if (!store.edit().putString("google-live-data", Base64.encodeToString(
+                    cipher.doFinal(secret), Base64.NO_WRAP))
+                    .putString("google-live-iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+                    .putBoolean("quick-enabled", true).commit()) throw new GeneralSecurityException();
+        } finally {
+            java.util.Arrays.fill(secret, (byte)0);
+        }
+    }
+
+    void clearGoogleKey() throws GeneralSecurityException {
+        if (!store.edit().remove("google-live-data").remove("google-live-iv")
+                .remove("quick-enabled").commit()) throw new GeneralSecurityException();
     }
 
     boolean hasOpenAiKey() {

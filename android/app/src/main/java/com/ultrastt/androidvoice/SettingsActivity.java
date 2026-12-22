@@ -2,6 +2,7 @@ package com.ultrastt.androidvoice;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
@@ -28,6 +29,14 @@ public final class SettingsActivity extends Activity implements android.content.
     private TextView status;
     private TextView connection;
     private ApiKeyPanel apiKeyPanel;
+    private ApiKeyPanel googleKeyPanel;
+    private Button googleTest;
+    private TextView googleStatus;
+    private int googleRevision;
+    private ApiUsageStore apiUsageStore;
+    private TextView apiUsageSummary;
+    private TextView transcriptionUsage;
+    private TextView polishUsage;
     private TextView apiConnectionStatus;
     private Button apiConnectionTest;
     private int apiConnectionRevision;
@@ -38,6 +47,10 @@ public final class SettingsActivity extends Activity implements android.content.
     private RadioButton directChoice;
     private TextView engineStatus;
     private Spinner modeSelector;
+    private Switch quickSwitch;
+    private Switch polishSwitch;
+    private TextView modeHeading;
+    private TextView googleSummary;
     private RecoveryView recovery;
     private boolean probing;
 
@@ -46,6 +59,7 @@ public final class SettingsActivity extends Activity implements android.content.
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         preferences = new Preferences(this);
+        apiUsageStore = new ApiUsageStore(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout content = Ui.column(this, 22);
         content.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -80,10 +94,10 @@ public final class SettingsActivity extends Activity implements android.content.
         engineStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(engineStatus);
         engineSelector = new RadioGroup(this);
-        legacyChoice = engineChoice("기존 엔진\nSB의 Whisper → Codex CLI\n기존 연결·구독 사용", Ui.GREEN);
-        directChoice = engineChoice("OpenAI 직접 연결\nGPT Transcribe → GPT-6 Luna\nPC 없이 사용 · API 사용량 별도 과금", android.graphics.Color.rgb(56, 189, 248));
-        engineSelector.addView(legacyChoice, Ui.block(this));
+        legacyChoice = engineChoice("개인 PC 연결\n연결해 둔 PC에서 음성 인식 및 다듬기", Ui.GREEN);
+        directChoice = engineChoice("온라인 직접 연결\nGoogle Gemini · OpenAI", android.graphics.Color.rgb(56, 189, 248));
         engineSelector.addView(directChoice, Ui.block(this));
+        engineSelector.addView(legacyChoice, Ui.block(this));
         engineSelector.check(Engine.OPENAI.equals(preferences.engine()) ? directChoice.getId() : legacyChoice.getId());
         engineSelector.setOnCheckedChangeListener((group, checked) -> {
             preferences.engine(checked == directChoice.getId() ? Engine.OPENAI : Engine.LEGACY);
@@ -101,6 +115,43 @@ public final class SettingsActivity extends Activity implements android.content.
         content.addView(legacySection);
 
         directSection = Ui.column(this, 0);
+        quickSwitch = new Switch(this);
+        quickSwitch.setText("초고속 기본 · Gemini Live");
+        quickSwitch.setTextColor(Ui.GREEN);
+        quickSwitch.setOnCheckedChangeListener((button, enabled) -> {
+            if (Engine.OPENAI.equals(preferences.engine()) && enabled != preferences.quickEnabled() && preferences.hasGoogleKey()) {
+                preferences.quickEnabled(enabled);
+                updateEngineSections();
+                refreshService();
+            }
+        });
+        directSection.addView(quickSwitch, Ui.block(this));
+        googleSummary = Ui.text(this, "", 13, false);
+        directSection.addView(googleSummary, Ui.block(this));
+        googleKeyPanel = new ApiKeyPanel(this, new ApiKeyPanel.Store() {
+            public boolean hasKey() { return preferences.hasGoogleKey(); }
+            public void save(String key) throws java.security.GeneralSecurityException {
+                preferences.saveGoogleKey(key);
+                resetGoogleTest();
+                updateEngineSections();
+                refreshService();
+            }
+            public void clear() throws java.security.GeneralSecurityException {
+                preferences.clearGoogleKey();
+                resetGoogleTest();
+                updateEngineSections();
+                refreshService();
+            }
+        }, "Google Gemini");
+        directSection.addView(googleKeyPanel, Ui.block(this));
+        googleTest = Ui.button(this, "Google 연결 테스트");
+        googleTest.setOnClickListener(view -> probeGoogle());
+        directSection.addView(googleTest, Ui.block(this));
+        googleStatus = Ui.text(this, "", 14, true);
+        googleStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        directSection.addView(googleStatus);
+        resetGoogleTest();
+        directSection.addView(Ui.text(this, "OpenAI는 선택 사항입니다. 네 가지 스타일로 다듬을 때 전사문을 보내며, 초고속을 끄면 녹음한 음성도 OpenAI로 보냅니다.", 13, false), Ui.block(this));
         apiConnectionStatus = Ui.text(this, "", 14, true);
         apiConnectionStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         apiKeyPanel = new ApiKeyPanel(this, new ApiKeyPanel.Store() {
@@ -121,7 +172,26 @@ public final class SettingsActivity extends Activity implements android.content.
         directSection.addView(apiConnectionStatus);
         resetApiConnectionTest();
         directSection.addView(Ui.text(this,
-                "녹음이 끝난 뒤 음성을 OpenAI에 직접 보내고, 다듬기 사용 시 전사문도 OpenAI로 보냅니다. PC 서버와 Tailscale은 사용하지 않습니다. 요청마다 사용량이 발생할 수 있습니다. 키 저장·엔진 변경만으로는 API 요청을 보내지 않습니다.", 12, false));
+                "아래 집계는 OpenAI 호출만 포함합니다. Google과 OpenAI의 API 비용은 각각 발생할 수 있습니다.", 12, false));
+        directSection.addView(Ui.text(this, "이 기기의 OpenAI API 사용량", 19, true));
+        directSection.addView(Ui.text(this,
+                "이 앱에서 관측한 직접 연결 POST만 집계합니다. 연결 확인 GET·기존 엔진·PC/CLI 사용량은 포함하지 않습니다. 계정 전체 사용량이나 청구서가 아니며, 실제 적용 tier와 응답 사용량이 없는 요청은 금액을 추정하지 않습니다. 음성·전사문은 저장하지 않습니다.", 12, false));
+        apiUsageSummary = Ui.text(this, "", 15, true);
+        transcriptionUsage = Ui.text(this, "", 13, false);
+        polishUsage = Ui.text(this, "", 13, false);
+        directSection.addView(apiUsageSummary, Ui.block(this));
+        directSection.addView(transcriptionUsage, Ui.block(this));
+        directSection.addView(polishUsage, Ui.block(this));
+        addButton(directSection, "이 기기의 API 사용량 초기화", () -> new AlertDialog.Builder(this)
+                .setTitle("API 사용량을 초기화할까요?")
+                .setMessage("이 기기에 저장된 직접 연결 집계만 지웁니다. API 키와 서버 설정은 유지됩니다. 진행 중인 요청이 끝나면 새 집계가 다시 나타날 수 있습니다.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("초기화", (dialog, which) -> {
+                    try { apiUsageStore.reset(); refreshApiUsage(); }
+                    catch (RuntimeException error) {
+                        android.widget.Toast.makeText(this, "사용량을 초기화하지 못했습니다.", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                }).show());
         content.addView(directSection);
         status = Ui.text(this, "", 13, false);
         content.addView(status);
@@ -144,7 +214,8 @@ public final class SettingsActivity extends Activity implements android.content.
         });
         content.addView(floating, Ui.block(this));
 
-        content.addView(Ui.text(this, "다듬기 모드", 19, true));
+        modeHeading = Ui.text(this, "다듬기 모드", 19, true);
+        content.addView(modeHeading);
         Spinner modes = new Spinner(this);
         modeSelector = modes;
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, Modes.LABELS);
@@ -163,11 +234,13 @@ public final class SettingsActivity extends Activity implements android.content.
         });
         content.addView(modes, Ui.block(this));
         Switch polish = new Switch(this);
+        polishSwitch = polish;
         polish.setText(R.string.polish_enabled);
         polish.setTextColor(Ui.TEXT);
         polish.setChecked(preferences.polishEnabled());
         polish.setOnCheckedChangeListener((button, checked) -> preferences.polishEnabled(checked));
         content.addView(polish, Ui.block(this));
+        updateEngineSections();
 
         content.addView(Ui.text(this, "바로 테스트", 19, true));
         EditText test = field("이 입력창을 눌러 작은 마이크를 확인해 보세요", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -202,7 +275,7 @@ public final class SettingsActivity extends Activity implements android.content.
         });
         legacySection.addView(advanced);
         legacySection.addView(Ui.text(this,
-                "음성은 Tailscale을 통해 개인 PC에서 인식합니다. AI 다듬기 사용 시 전사문은 PC에서 OpenAI로 전송됩니다. PC가 켜져 있어야 합니다. 녹음·전사 이력은 저장하지 않습니다. 입력하지 못한 마지막 문장만 앱이 실행되는 동안 임시 보관하며, 닫기 또는 앱 종료 시 사라집니다.", 12, false));
+                "개인 PC 연결을 선택하면 Tailscale을 통해 켜져 있는 PC에서 음성을 인식합니다. AI 다듬기 시 PC에서 OpenAI로 전사문을 전송합니다. 녹음·전사 이력은 저장하지 않습니다. 입력하지 못한 마지막 문장만 앱이 실행되는 동안 임시 보관하며, 닫기 또는 앱 종료 시 사라집니다.", 12, false));
         setContentView(scroll);
         scroll.requestApplyInsets();
     }
@@ -241,6 +314,7 @@ public final class SettingsActivity extends Activity implements android.content.
         modeSelector.setSelection(Modes.index(preferences.mode()));
         updateEngineSections();
         apiKeyPanel.refresh();
+        googleKeyPanel.refresh();
         boolean configured = false;
         if (Engine.LEGACY.equals(preferences.engine())) {
             try {
@@ -256,6 +330,76 @@ public final class SettingsActivity extends Activity implements android.content.
                 microphone ? "✓" : "미허용", accessibility ? "✓" : "접근성 설정 필요"));
     }
 
+    private void refreshApiUsage() {
+        if (apiUsageSummary == null) return;
+        try {
+            ApiUsageStore.Row transcription = apiUsageStore.row(ApiUsageEvent.TRANSCRIBE);
+            ApiUsageStore.Row polish = apiUsageStore.row(ApiUsageEvent.POLISH);
+            long known = transcription.costKnown + polish.costKnown;
+            long unknown = Math.max(0, transcription.calls - transcription.costKnown)
+                    + Math.max(0, polish.calls - polish.costKnown);
+            java.math.BigDecimal usd = java.math.BigDecimal.valueOf(transcription.costNanoUsd, 9)
+                    .add(java.math.BigDecimal.valueOf(polish.costNanoUsd, 9)).stripTrailingZeros();
+            long catalogDate = apiUsageStore.priceCatalogDate();
+            String digits = Long.toString(catalogDate);
+            String dateLabel = digits.length() == 8 ? digits.substring(0, 4) + "-"
+                    + digits.substring(4, 6) + "-" + digits.substring(6) : "미확인";
+            String estimate = known == 0 ? "예상액 계산 불가 (확인된 요청 0건)"
+                    : "확인된 일부 예상액 USD $" + usd.toPlainString() + " (" + known + "건)";
+            apiUsageSummary.setText("관측 API 호출 " + (transcription.calls + polish.calls) + "건 · 성공 "
+                    + (transcription.success + polish.success) + " · 오류 "
+                    + (transcription.error + polish.error) + " · 전송 결과 미확인 "
+                    + (transcription.transportUnknown + polish.transportUnknown) + "\n"
+                    + estimate + " · 금액 미확인 " + unknown + "건"
+                    + "\n저장된 예상액의 요율 기준일: " + dateLabel
+                    + (catalogDate != ApiUsageStore.PRICE_CATALOG_DATE
+                    ? "\n요율 기준이 현재 버전과 다릅니다. 기존 합계는 보존되지만 새 요청은 집계하지 않습니다. 계속 집계하려면 초기화해 주세요." : "")
+                    + (ApiUsageStore.persistenceUnavailable()
+                    ? "\n일부 사용량을 저장하지 못했습니다. 표시된 건수와 예상액이 누락될 수 있습니다." : ""));
+            transcriptionUsage.setText(usageRow(transcription, "전사 · gpt-transcribe", false));
+            polishUsage.setText(usageRow(polish, "다듬기 · gpt-6-luna", true));
+        } catch (ApiUsageStore.CatalogCorrupt error) {
+            apiUsageSummary.setText("저장된 API 사용량이 손상되었습니다. 원본 집계는 보존하고 새 요청의 집계를 중단했습니다. 다시 집계하려면 아래에서 명시적으로 초기화해 주세요.");
+            transcriptionUsage.setText("");
+            polishUsage.setText("");
+        } catch (RuntimeException error) {
+            apiUsageSummary.setText("이 기기의 API 사용량을 읽지 못했습니다.");
+            transcriptionUsage.setText("");
+            polishUsage.setText("");
+        }
+    }
+
+    private String usageRow(ApiUsageStore.Row row, String title, boolean tiered) {
+        if (row.calls == 0) return title + " · 기록 없음";
+        StringBuilder text = new StringBuilder(title).append(" · ").append(row.calls).append("건")
+                .append(" (성공 ").append(row.success).append(" / 오류 ").append(row.error)
+                .append(" / 전송 결과 미확인 ").append(row.transportUnknown).append(")\n");
+        if (tiered) {
+            text.append("tier 요청 priority · 실제 priority ").append(row.tierPriority)
+                    .append(" / default ").append(row.tierDefault).append(" / flex ").append(row.tierFlex)
+                    .append(" / 기타 ").append(row.tierOther).append(" / 미확인 ").append(row.tierUnknown)
+                    .append("\n응답 모델 일치 ").append(row.modelRequested).append(" / 기타 ")
+                    .append(row.modelOther).append(" / 미확인 ").append(row.modelUnknown).append("\n");
+        }
+        text.append("입력 토큰 ").append(metric(row.inputSum, row.inputKnown, row.calls))
+                .append(" · 출력 ").append(metric(row.outputSum, row.outputKnown, row.calls))
+                .append(" · 합계 ").append(metric(row.totalSum, row.totalKnown, row.calls));
+        if (tiered) {
+            text.append("\n캐시 읽기 ").append(metric(row.cachedSum, row.cachedKnown, row.calls))
+                    .append(" · 캐시 쓰기 ").append(metric(row.cacheWriteSum, row.cacheWriteKnown, row.calls));
+        }
+        text.append("\n응답 음성 길이 ");
+        if (row.durationKnown == 0) text.append("미확인 ").append(row.calls).append("건");
+        else text.append(row.durationMillis).append(" ms (확인 ").append(row.durationKnown)
+                .append("건, 미확인 ").append(Math.max(0, row.calls - row.durationKnown)).append("건)");
+        return text.toString();
+    }
+
+    private String metric(long sum, long known, long calls) {
+        return known == 0 ? "미확인 " + calls + "건" : sum + " (확인 " + known + "건, 미확인 "
+                + Math.max(0, calls - known) + "건)";
+    }
+
     private void updateEngineSections() {
         boolean direct = Engine.OPENAI.equals(preferences.engine());
         int selectedId = direct ? directChoice.getId() : legacyChoice.getId();
@@ -268,8 +412,24 @@ public final class SettingsActivity extends Activity implements android.content.
         directBackground.setStroke(Ui.dp(this, direct ? 2 : 1), direct
                 ? android.graphics.Color.rgb(56, 189, 248) : android.graphics.Color.rgb(35, 67, 80));
         directChoice.setBackground(directBackground);
-        engineStatus.setText(direct ? "현재 선택: OpenAI 직접 연결 · 다음 녹음에 적용"
-                : "현재 선택: 기존 엔진 · 다음 녹음에 적용");
+        boolean quick = preferences.quickEnabled();
+        quickSwitch.setEnabled(preferences.hasGoogleKey() && (!quick || preferences.hasOpenAiKey()));
+        quickSwitch.setChecked(quick);
+        googleSummary.setText(quick
+                ? "녹음 중 음성을 Google로 보냅니다. " + (preferences.hasOpenAiKey()
+                    ? "스타일을 고르면 이번 한 번만 OpenAI로 다듬습니다."
+                    : "초고속은 Google 키만으로 사용할 수 있습니다. 스타일 다듬기에는 OpenAI 키가 필요합니다.")
+                : preferences.hasGoogleKey()
+                    ? "초고속을 켜면 녹음 중 음성을 Google로 보냅니다."
+                    : "Google AI Studio에서 발급받은 본인 키를 저장하면 초고속이 켜집니다. 녹음 중 음성을 Google로 전송하며 API 요금이 발생할 수 있습니다.");
+        if (modeHeading != null && polishSwitch != null) {
+            modeHeading.setVisibility(quick ? View.GONE : View.VISIBLE);
+            modeSelector.setVisibility(quick ? View.GONE : View.VISIBLE);
+            polishSwitch.setVisibility(quick ? View.GONE : View.VISIBLE);
+        }
+        engineStatus.setText(!direct ? "개인 PC 연결" : quick ? "초고속 · Google Gemini Live"
+                : preferences.hasOpenAiKey() ? "OpenAI · GPT Transcribe"
+                : "아래에서 Google 또는 OpenAI 키를 저장해 주세요.");
         legacySection.setVisibility(direct ? View.GONE : View.VISIBLE);
         directSection.setVisibility(direct ? View.VISIBLE : View.GONE);
     }
@@ -313,8 +473,13 @@ public final class SettingsActivity extends Activity implements android.content.
     public void onSharedPreferenceChanged(android.content.SharedPreferences store, String key) {
         if ("mode".equals(key)) {
             modeSelector.setSelection(Modes.index(preferences.mode()));
+        } else if ("google-live-iv".equals(key) || "quick-enabled".equals(key)
+                || "openai-key-nonce".equals(key)) {
+            updateEngineSections();
+            refreshService();
         } else if ("engine".equals(key)) {
             resetApiConnectionTest();
+            resetGoogleTest();
             updateEngineSections();
             updateStatus();
         }
@@ -323,6 +488,7 @@ public final class SettingsActivity extends Activity implements android.content.
     @Override
     protected void onResume() {
         super.onResume();
+        refreshApiUsage();
         recovery.show(RecoveryResult.ACTIVE.latest());
         updateStatus();
         importPairing();
@@ -332,10 +498,44 @@ public final class SettingsActivity extends Activity implements android.content.
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        refreshApiUsage();
         recovery.show(RecoveryResult.ACTIVE.latest());
         updateStatus();
         importPairing();
         probeConnection();
+    }
+
+    private void resetGoogleTest() {
+        googleRevision++;
+        googleTest.setEnabled(preferences.hasGoogleKey());
+        googleStatus.setText(preferences.hasGoogleKey()
+                ? "연결 미확인 · 음성 없이 Gemini Live 연결만 확인합니다."
+                : "키를 저장한 뒤 연결을 확인할 수 있습니다.");
+        googleStatus.setTextColor(Ui.MUTED);
+    }
+
+    private void probeGoogle() {
+        if (!googleTest.isEnabled()) return;
+        final int revision = ++googleRevision;
+        googleTest.setEnabled(false);
+        googleStatus.setText("Google 연결 확인 중…");
+        googleStatus.setTextColor(Ui.MUTED);
+        new Thread(() -> {
+            boolean connected;
+            try {
+                connected = GeminiLive.checkConnection(preferences.googleKey());
+            } catch (java.security.GeneralSecurityException failure) {
+                connected = false;
+            }
+            final boolean ok = connected;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || revision != googleRevision) return;
+                googleTest.setEnabled(preferences.hasGoogleKey());
+                googleStatus.setText(ok ? "✓ 연결 성공 · Gemini Live"
+                        : "연결 실패 · 네트워크, Google 키 및 모델 사용 권한을 확인해 주세요.");
+                googleStatus.setTextColor(ok ? Ui.GREEN : android.graphics.Color.rgb(255, 139, 139));
+            });
+        }, "UltraSTTGoogleConnectionCheck").start();
     }
 
     private void resetApiConnectionTest() {

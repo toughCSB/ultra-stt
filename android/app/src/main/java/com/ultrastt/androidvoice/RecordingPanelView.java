@@ -25,11 +25,13 @@ final class RecordingPanelView extends LinearLayout {
     private ValueAnimator pulse;
     private boolean processing;
     private boolean delivered;
+    private final boolean quick;
     private boolean recording;
 
-    RecordingPanelView(Context context, Drawable artwork, Drawable wordmark, Runnable stop, Runnable dismiss,
+    RecordingPanelView(Context context, Drawable artwork, Drawable wordmark, boolean quick, Runnable stop, Runnable dismiss,
             java.util.function.Consumer<String> selectMode) {
         super(context);
+        this.quick = quick;
         setOrientation(VERTICAL);
         setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -92,21 +94,34 @@ final class RecordingPanelView extends LinearLayout {
                 choices.setVisibility(choices.getVisibility() == VISIBLE ? GONE : VISIBLE);
             }
         });
-        addView(mode, new LayoutParams(-1, dp(42)));
-        choices.setOrientation(VERTICAL);
-        choices.setVisibility(GONE);
-        for (int index = 0; index < Modes.IDS.length; index++) {
+        if (quick) {
+            mode.setBackground(null);
+            mode.setClickable(false);
+            mode.setTextSize(13);
+        }
+        addView(mode, new LayoutParams(-1, dp(quick ? 26 : 42)));
+        choices.setOrientation(quick ? HORIZONTAL : VERTICAL);
+        choices.setVisibility(quick ? VISIBLE : GONE);
+        for (int index = quick ? 1 : 0; index < Modes.IDS.length; index++) {
             String selected = Modes.IDS[index];
             TextView choice = label(Modes.LABELS[index], 14, 0xFFE0FFF0);
             choice.setGravity(Gravity.CENTER);
             choice.setContentDescription(Modes.LABELS[index] + " 모드 선택");
             choice.setOnClickListener(view -> {
                 if (!processing && !delivered) {
-                    choices.setVisibility(GONE);
+                    if (!quick) choices.setVisibility(GONE);
                     selectMode.accept(selected);
                 }
             });
-            choices.addView(choice, new LayoutParams(-1, dp(42)));
+            if (quick) {
+                choice.setMaxLines(1);
+                choice.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+                LayoutParams cell = new LayoutParams(0, dp(44), index == 4 ? 1.24f : index == 1 ? 0.76f : 1f);
+                cell.setMargins(dp(2), 0, dp(2), 0);
+                choices.addView(choice, cell);
+            } else {
+                choices.addView(choice, new LayoutParams(-1, dp(42)));
+            }
         }
         addView(choices);
 
@@ -121,7 +136,7 @@ final class RecordingPanelView extends LinearLayout {
         LayoutParams actionParams = new LayoutParams(-1, dp(48));
         actionParams.topMargin = dp(8);
         addView(action, actionParams);
-        update(false, false, "minimal");
+        update(false, false, quick ? Modes.QUICK : "minimal");
     }
 
     void update(boolean active, boolean busy, String selectedMode) {
@@ -131,8 +146,22 @@ final class RecordingPanelView extends LinearLayout {
         recording = active;
         processing = busy;
         status.setText(busy ? "변환 중…" : active ? "듣고 있어요" : "준비 중…");
-        mode.setText(Modes.LABELS[Modes.index(selectedMode)] + " 모드" + (busy ? "" : "  ▾"));
-        mode.setEnabled(!busy);
+        if (quick) {
+            boolean fast = Modes.QUICK.equals(selectedMode);
+            mode.setText(fast ? "초고속  ·  이번만 다듬기" : "고품질  ·  " + Modes.label(selectedMode));
+            for (int i = 0; i < choices.getChildCount(); i++) {
+                TextView button = (TextView) choices.getChildAt(i);
+                boolean chosen = Modes.IDS[i + 1].equals(selectedMode);
+                button.setSelected(chosen);
+                button.setEnabled(!busy);
+                button.setBackground(pill(chosen ? 0xFF62CEFF : 0x362FE7A4, 13));
+                button.setTextColor(chosen ? 0xFF012946 : 0xFFEBFFF7);
+            }
+            action.setBackground(pill(fast ? 0xFF64F0B2 : 0xFF78D6FF, 18));
+        } else {
+            mode.setText(Modes.label(selectedMode) + " 모드" + (busy ? "" : "  ▾"));
+        }
+        mode.setEnabled(!busy && !quick);
         action.setEnabled(active && !busy);
         action.setText(busy ? "텍스트로 다듬고 있어요" : "■  녹음 종료");
         action.setAlpha(busy ? 0.65f : 1f);

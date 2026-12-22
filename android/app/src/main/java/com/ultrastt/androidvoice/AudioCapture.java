@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 final class AudioCapture implements Runnable {
     interface Listener {
+        default void onPcm(short[] samples, int count) {}
         void onAudio(byte[] wav);
         void onError(String message);
         void onLevel(int percent, int seconds);
@@ -80,6 +81,7 @@ final class AudioCapture implements Runnable {
                 if (count <= 0) {
                     throw new IllegalStateException("마이크 녹음이 중단됐습니다. 다시 시도해 주세요.");
                 }
+                listener.onPcm(samples, count);
                 int peak = 0;
                 for (int index = 0; index < count; index++) {
                     short sample = samples[index];

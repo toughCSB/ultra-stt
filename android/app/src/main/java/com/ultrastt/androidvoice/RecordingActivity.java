@@ -37,7 +37,7 @@ public final class RecordingActivity extends Activity {
         }
         panel = new RecordingPanelView(this, ModeArtwork.load(this, R.drawable.mic_glyph),
                 getDrawable(R.drawable.brand_wordmark),
-                service::toggle, () -> service.cancelWork("음성 입력을 취소했습니다."), service::selectRecordingMode);
+                service.quickRecording(), service::toggle, () -> service.cancelWork("음성 입력을 취소했습니다."), service::selectRecordingMode);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(panel);
@@ -49,7 +49,7 @@ public final class RecordingActivity extends Activity {
     private void position() {
         WindowManager.LayoutParams params = getWindow().getAttributes();
         params.gravity = Gravity.CENTER;
-        params.width = Math.min(Ui.dp(this, 264), getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 32));
+        params.width = Math.min(Ui.dp(this, service.quickRecording() ? 324 : 264), getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 32));
         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
         params.x = 0;
         params.y = 0;

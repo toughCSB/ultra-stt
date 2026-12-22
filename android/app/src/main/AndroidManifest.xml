@@ -38,6 +38,6 @@
             android:excludeFromRecents="true"
             android:theme="@style/RecordingTheme"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:windowSoftInputMode="adjustNothing" />
+            android:windowSoftInputMode="stateUnchanged|adjustNothing" />
     </application>
 </manifest>
