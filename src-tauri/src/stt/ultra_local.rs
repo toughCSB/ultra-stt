@@ -14,10 +14,58 @@ use tokio::sync::Mutex;
 
 pub const BASE: &str = "http://127.0.0.1:17845/v1";
 pub const MODEL: &str = "Systran/faster-whisper-large-v3";
-const ENDPOINT: &str = "http://127.0.0.1:17845/v1/audio/transcriptions";
+const COHERE: &str = "CohereLabs/cohere-transcribe-2.0";
+pub fn cohere_available() -> bool {
+    let Some(root) = std::env::var_os("ULTRA_STT_ROOT")
+        .map(std::path::PathBuf::from)
+        .filter(|r| r.is_absolute())
+    else {
+        return false;
+    };
+    let dir = root.join("models/cohere-transcribe-2-fp16");
+    [
+        "common/features.onnx",
+        "common/features.onnx.data",
+        "common/vocab.json",
+        "common/prompts.json",
+        "2b-fp16/2b_encoder_fp16.onnx",
+        "2b-fp16/2b_encoder_fp16.onnx.data",
+        "2b-fp16/2b_first_fp16.onnx",
+        "2b-fp16/2b_first_fp16.onnx.data",
+        "2b-fp16/2b_step_fp16.onnx",
+        "2b-fp16/2b_step_fp16.onnx.data",
+    ]
+    .iter()
+    .all(|p| dir.join(p).is_file())
+}
+// A long CPU job must not own the CUDA live slot or its process lifetime.
+static BATCH: OnceLock<Mutex<Option<Service>>> = OnceLock::new();
+fn slot_for(cohere: bool) -> &'static Mutex<Option<Service>> {
+    if cohere {
+        BATCH.get_or_init(|| Mutex::new(None))
+    } else {
+        service()
+    }
+}
+
+fn checked_port(endpoint: Option<&str>, cohere: bool) -> Result<u16, AppError> {
+    let port = endpoint
+        .and_then(|s| s.strip_prefix("http://127.0.0.1:"))
+        .and_then(|s| s.strip_suffix("/v1"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| error("invalid local endpoint"))?;
+    if (cohere && port >= 1024 && !matches!(port, 17845 | 17846))
+        || (!cohere && endpoint == Some(BASE))
+    {
+        Ok(port)
+    } else {
+        Err(error("wrong local port"))
+    }
+}
 const MAX_PCM: usize = 24 * 1024 * 1024;
 struct Service {
     owner: LocalProcess,
+    port: u16,
     secret: String,
 }
 static SERVICE: OnceLock<Mutex<Option<Service>>> = OnceLock::new();
@@ -50,7 +98,7 @@ fn root() -> Result<std::path::PathBuf, AppError> {
     }
     Ok(path)
 }
-async fn start() -> Result<Service, AppError> {
+async fn start(cohere: bool) -> Result<Service, AppError> {
     let started = Instant::now();
     let root = root()?;
     let interpreter = root.join(".venv/Scripts/python.exe");
@@ -71,6 +119,9 @@ async fn start() -> Result<Service, AppError> {
             .args(["-m", "local_stt.server"])
             .current_dir(&app)
             .env("ULTRA_STT_ROOT", &root)
+            .env("ULTRA_STT_BATCH_START", if cohere { "1" } else { "0" })
+            .env("ULTRA_STT_COHERE", if cohere { "1" } else { "0" })
+            .env("ULTRA_STT_PRIVATE_BATCH", if cohere { "1" } else { "0" })
             .env("HF_HUB_OFFLINE", "1");
     })
     .map_err(error)?;
@@ -88,7 +139,6 @@ async fn start() -> Result<Service, AppError> {
     let ready: serde_json::Value = serde_json::from_slice(&line).map_err(error)?;
     if ready["event"] != "ready"
         || ready["protocol"] != 1
-        || ready["endpoint"] != BASE
         || ready["pid"].as_u64().is_none_or(|pid| pid == 0)
     {
         return Err(error("invalid helper readiness event"));
@@ -97,15 +147,29 @@ async fn start() -> Result<Service, AppError> {
         startup_ms = started.elapsed().as_millis() as u64,
         "Local speech service ready"
     );
-    Ok(Service { owner, secret })
+    let port = checked_port(ready["endpoint"].as_str(), cohere)?;
+    Ok(Service {
+        owner,
+        secret,
+        port,
+    })
+}
+
+async fn warm_slot(cohere: bool) -> Result<(), AppError> {
+    let mut slot = slot_for(cohere).lock().await;
+    if slot.is_none() {
+        *slot = Some(start(cohere).await?);
+    }
+    Ok(())
 }
 
 pub async fn warm() -> Result<(), AppError> {
-    let mut slot = service().lock().await;
-    if slot.is_none() {
-        *slot = Some(start().await?);
-    }
-    Ok(())
+    warm_slot(cohere_available()).await
+}
+
+/// Only model initialization can outlive the caller. No audio or hints enter this task.
+pub async fn warm_live() -> Result<(), AppError> {
+    tokio::spawn(warm_slot(false)).await.map_err(error)?
 }
 
 pub async fn transcribe(pcm: &[u8], language: Option<&str>) -> Result<Option<String>, AppError> {
@@ -134,10 +198,11 @@ async fn request(
     if pcm.is_empty() {
         return Ok(None);
     }
-    let mut slot = service().lock().await;
+    let cohere = live_hints.is_none() && cohere_available();
+    let mut slot = slot_for(cohere).lock().await;
     let owned = match slot.take() {
         Some(owned) => owned,
-        None => start().await?,
+        None => start(cohere).await?,
     };
     // If this future is cancelled, `owned` is dropped and its Job kills all descendants.
     let wav = WhisperCompatProvider::build_wav(pcm, 16000);
@@ -146,7 +211,7 @@ async fn request(
         .mime_str("audio/wav")
         .map_err(error)?;
     let mut form = reqwest::multipart::Form::new()
-        .text("model", MODEL)
+        .text("model", if cohere { COHERE } else { MODEL })
         .part("file", file);
     if let Some(lang) = language.filter(|lang| *lang != "multi") {
         form = form.text("language", lang.to_string());
@@ -162,11 +227,13 @@ async fn request(
     }
     let request_start = Instant::now();
     let response = client()?
-        .post(ENDPOINT)
+        .post(format!(
+            "http://127.0.0.1:{}/v1/audio/transcriptions",
+            owned.port
+        ))
         .timeout(super::processing_budget::recognition(
             super::processing_budget::pcm_seconds(pcm.len(), 16000),
         ))
-        .header("Host", "127.0.0.1:17845")
         .header("X-Ultra-STT-Session", &owned.secret)
         .multipart(form)
         .send()
@@ -759,9 +826,10 @@ impl SttProvider for UltraLocalLiveProvider {
 }
 
 pub async fn shutdown() {
-    let mut slot = service().lock().await;
-    if let Some(mut owned) = slot.take() {
-        let _ = owned.owner.kill(Duration::from_secs(5)).await;
+    for slot in [service(), slot_for(true)] {
+        if let Some(mut owned) = slot.lock().await.take() {
+            let _ = owned.owner.kill(Duration::from_secs(5)).await;
+        }
     }
 }
 
@@ -866,8 +934,36 @@ mod tests {
 
     #[test]
     fn local_endpoint_is_exact() {
-        assert_eq!(ENDPOINT, format!("{BASE}/audio/transcriptions"));
+        assert_eq!(checked_port(Some(BASE), false).unwrap(), 17845);
+        assert!(checked_port(Some(BASE), true).is_err());
         assert_eq!(MODEL, "Systran/faster-whisper-large-v3");
+    }
+
+    #[test]
+    fn batch_accepts_only_child_loopback_port() {
+        assert_eq!(
+            checked_port(Some("http://127.0.0.1:55555/v1"), true).unwrap(),
+            55555
+        );
+        for addr in [
+            "http://localhost:55555/v1",
+            "http://127.0.0.1:0/v1",
+            "http://127.0.0.1:17846/v1",
+            "http://127.0.0.1:55555@evil/v1",
+            "https://127.0.0.1:55555/v1",
+            "http://127.0.0.1:65536/v1",
+        ] {
+            assert!(checked_port(Some(addr), true).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn cpu_batch_cannot_block_cuda_live() {
+        let _cpu = slot_for(true).lock().await;
+        let _gpu = tokio::time::timeout(Duration::from_secs(1), slot_for(false).lock())
+            .await
+            .unwrap();
+        assert!(std::ptr::eq(slot_for(false), service()));
     }
 
     fn pcm(ms: usize, amplitude: i16) -> Vec<u8> {

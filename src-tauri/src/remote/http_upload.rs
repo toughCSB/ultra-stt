@@ -293,6 +293,21 @@ pub(super) async fn handle(
             )
             .await;
         }
+        // Keep CUDA startup outside the inference deadline. A disconnected client
+        // leaves only model loading alive, never its audio or text hints.
+        if crate::stt::ultra_local::cohere_available() {
+            tokio::select! {
+                biased;
+                _ = wait_for_disconnect(&mut stream) => return Ok(()),
+                ready = crate::stt::ultra_local::warm_live() => {
+                    if let Err(error) = ready {
+                        tracing::warn!("Remote live startup failed: {error}");
+                        return respond(&mut stream, 200, "application/json",
+                            br#"{"error":"live pass could not be processed"}"#).await;
+                    }
+                }
+            }
+        }
         let reply = match tokio::time::timeout(
             std::time::Duration::from_secs(15),
             crate::stt::ultra_local::transcribe_live(&pcm, Some("ko"), &prompt, &hotwords),

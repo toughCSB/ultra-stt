@@ -31,6 +31,7 @@ from starlette.responses import Response
 from starlette.types import Message
 
 MODEL_NAME = "Systran/faster-whisper-large-v3"
+COHERE_MODEL = "CohereLabs/cohere-transcribe-2.0"
 MAX_BODY = 25 * 1024 * 1024
 MAX_PCM = 24 * 1024 * 1024
 HOST = "127.0.0.1:17845"
@@ -91,6 +92,20 @@ class WhisperRecognizer:
         return "".join(segment.text for segment in segments)  # Lazy inference completes here.
 
 
+class LazyWhisper:
+    """Only the legacy live path needs CUDA when batch recognition uses Cohere."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.recognizer: WhisperRecognizer | None = None
+
+    def transcribe(self, samples: np.ndarray, language: str, live: bool = False,
+                   prompt: str = "", hotwords: str = "") -> str:
+        if self.recognizer is None:
+            self.recognizer = WhisperRecognizer(self.root)
+        return self.recognizer.transcribe(samples, language, live, prompt, hotwords)
+
+
 def error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
 
@@ -112,7 +127,8 @@ def decode_wav(raw: bytes) -> np.ndarray:
     return np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
 
 
-def create_app(secret: str, recognizer: Recognizer, *, host: str = HOST) -> FastAPI:
+def create_app(secret: str, recognizer: Recognizer, *, host: str = HOST,
+               cohere: Recognizer | None = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     inference = Lock()
 
@@ -130,6 +146,7 @@ def create_app(secret: str, recognizer: Recognizer, *, host: str = HOST) -> Fast
 
     @app.post("/v1/audio/transcriptions")
     async def transcription(request: Request) -> JSONResponse:
+        nonlocal cohere
         if not inference.acquire(blocking=False):
             return error(429, "Inference busy")
         try:
@@ -159,9 +176,11 @@ def create_app(secret: str, recognizer: Recognizer, *, host: str = HOST) -> Fast
                     file = form.get("file")
                     model = form.get("model")
                     language = form.get("language", "ko")
-                    if not isinstance(file, UploadFile) or model != MODEL_NAME or language != "ko":
+                    if not isinstance(file, UploadFile) or model not in (MODEL_NAME, COHERE_MODEL) or language != "ko":
                         return error(422, "Expected file, full model, and Korean language")
                     mode = form.get("mode", "final")
+                    if model == COHERE_MODEL and (mode != "final" or os.environ.get("ULTRA_STT_COHERE") != "1"):
+                        return error(422, "Unsupported local model or mode")
                     prompt = form.get("prompt", "")
                     hotwords = form.get("hotwords", "")
                     if (mode not in ("final", "live") or not isinstance(prompt, str)
@@ -185,6 +204,12 @@ def create_app(secret: str, recognizer: Recognizer, *, host: str = HOST) -> Fast
                     text = await anyio.to_thread.run_sync(recognizer.transcribe, samples, "ko",
                                                           True, prompt, hotwords,
                                                           abandon_on_cancel=False)
+                elif model == COHERE_MODEL:
+                    if cohere is None:
+                        from .cohere_asr import CohereRecognizer
+                        cohere = await anyio.to_thread.run_sync(CohereRecognizer, Path(os.environ["ULTRA_STT_ROOT"]))
+                    text = await anyio.to_thread.run_sync(cohere.transcribe, samples, "ko",
+                                                         abandon_on_cancel=False)
                 else:
                     text = await anyio.to_thread.run_sync(recognizer.transcribe, samples, "ko",
                                                           abandon_on_cancel=False)
@@ -202,27 +227,37 @@ class ReadyServer(uvicorn.Server):
         await super().startup(sockets=sockets)
         if self.started:
             print(json.dumps({"event": "ready", "protocol": 1, "pid": os.getpid(),
-                              "endpoint": "http://127.0.0.1:17845/v1"}), flush=True)
+                              "endpoint": f"http://127.0.0.1:{self.config.port}/v1"}), flush=True)
 
 
-def main() -> None:
+def main(*, port: int = 17845) -> None:
     bootstrap = Bootstrap.model_validate_json(sys.stdin.readline())
     if bootstrap.protocol != 1:
         raise ValueError("Unsupported bootstrap protocol")
     root = Path(os.environ["ULTRA_STT_ROOT"])
     if not root.is_absolute():
         raise ValueError("ULTRA_STT_ROOT must be absolute")
-    # Reserve the fixed address before expensive model initialization; no adoption
+    # Reserve the loopback address before expensive model initialization; no adoption
     # or termination of another listener is ever attempted.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 17845))
+        listener.bind(("127.0.0.1", port))
+        port = listener.getsockname()[1]
         listener.listen(128)
-        recognizer = WhisperRecognizer(root)
-        config = uvicorn.Config(create_app(bootstrap.session_secret, recognizer),
-                                host="127.0.0.1", port=17845, access_log=False,
+        recognizer: Recognizer
+        batch: Recognizer | None = None
+        if os.environ.get("ULTRA_STT_COHERE") == "1" and os.environ.get("ULTRA_STT_BATCH_START") == "1":
+            from .cohere_asr import CohereRecognizer
+            batch = CohereRecognizer(root)
+            recognizer = LazyWhisper(root)
+        else:
+            recognizer = WhisperRecognizer(root)
+        config = uvicorn.Config(create_app(bootstrap.session_secret, recognizer, host=f"127.0.0.1:{port}",
+                                                   cohere=batch),
+                                host="127.0.0.1", port=port, access_log=False,
                                 log_level="warning")
         asyncio.run(ReadyServer(config).serve(sockets=[listener]))
 
 
 if __name__ == "__main__":
-    main()
+    # The native owner uses a separate authenticated loopback worker for CPU jobs.
+    main(port=0 if os.environ.get("ULTRA_STT_PRIVATE_BATCH") == "1" else 17845)

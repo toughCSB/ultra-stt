@@ -348,6 +348,13 @@ pub async fn serve() -> Result<()> {
     let status: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let (owner, origin) = tailnet_identity(&status)?;
     let listener = TcpListener::bind(ADDRESS).await?;
+    if client_token().is_some() && crate::stt::ultra_local::cohere_available() {
+        tokio::spawn(async {
+            if let Err(error) = crate::stt::ultra_local::warm_live().await {
+                tracing::warn!("Live recognizer pre-warm failed: {error}");
+            }
+        });
+    }
     let slots = Arc::new(Semaphore::new(4));
     tracing::info!("Remote input listening on {ADDRESS}");
     loop {

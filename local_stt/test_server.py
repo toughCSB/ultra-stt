@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 import uvicorn
 
-from local_stt.server import HOST, MAX_BODY, MODEL_NAME, ReadyServer, create_app
+from local_stt.server import MAX_BODY, MODEL_NAME, ReadyServer, create_app
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "opentypeless"
@@ -169,10 +169,14 @@ def test_explicit_inference_failure(service: tuple[httpx.Client, FixtureRecogniz
 def test_real_gpu_http_and_silence() -> None:
     secret = secrets.token_hex(32)
     env = {**os.environ, "ULTRA_STT_ROOT": str(ROOT), "HF_HUB_OFFLINE": "1"}
-    process = subprocess.Popen([sys.executable, "-m", "local_stt.server"], cwd=APP,
+    # Use the production worker on an OS-assigned loopback port so the desktop's
+    # long-lived authenticated listener is never contacted or displaced by pytest.
+    entry = "from local_stt.server import main; main(port=0)"
+    process = subprocess.Popen([sys.executable, "-c", entry], cwd=APP,
                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)
     worker_pid: int | None = None
+    port: int | None = None
     try:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(json.dumps({"protocol": 1, "session_secret": secret}) + "\n")
@@ -180,9 +184,12 @@ def test_real_gpu_http_and_silence() -> None:
         with ThreadPoolExecutor(max_workers=1) as pool:
             ready = json.loads(pool.submit(process.stdout.readline).result(timeout=120))
         worker_pid = ready["pid"]
+        port = int(ready["endpoint"].removeprefix("http://127.0.0.1:").removesuffix("/v1"))
+        assert 0 < port <= 65535
+        worker_host = f"127.0.0.1:{port}"
         assert ready == {"event": "ready", "protocol": 1, "pid": worker_pid,
-                         "endpoint": f"http://{HOST}/v1"}
-        with httpx.Client(base_url=f"http://{HOST}", trust_env=False, follow_redirects=False,
+                         "endpoint": f"http://{worker_host}/v1"}
+        with httpx.Client(base_url=f"http://{worker_host}", trust_env=False, follow_redirects=False,
                           timeout=120, headers={"X-Ultra-STT-Session": secret}) as client:
             corpus = json.loads((ROOT / "qa" / "fleurs-ko-smoke.json").read_text(encoding="utf-8"))
             fixture = ROOT / "qa" / corpus["cases"][0]["audio"]
@@ -217,6 +224,8 @@ def test_real_gpu_http_and_silence() -> None:
         assert process.stderr is not None
         stderr = process.stderr.read()
         assert not stderr, stderr
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as freed:
-            freed.bind(("127.0.0.1", 17845))
-        print(f"GPU worker pid={worker_pid}, launcher pid={process.pid} exit={process.returncode}; port bind released")
+        if port is not None:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as freed:
+                freed.settimeout(2)
+                assert freed.connect_ex(("127.0.0.1", port)) != 0
+        print(f"GPU worker pid={worker_pid}, launcher pid={process.pid} exit={process.returncode}; private listener closed")
