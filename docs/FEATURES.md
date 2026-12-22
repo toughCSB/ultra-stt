@@ -4,7 +4,7 @@
 
 **저장소:** [toughCSB/ultra-stt](https://github.com/toughCSB/ultra-stt) · 비공개
 
-**안내:** [English](../README.md) · [한국어](../README_ko.md) · [검증](VALIDATION.md)
+**안내:** [한국어](../README.md) · [English](../README_en.md) · [简体中文](../README_zh.md) · [검증](VALIDATION.md)
 
 ## 1. 제품 범위
 

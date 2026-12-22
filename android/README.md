@@ -1,6 +1,6 @@
 # Ultra STT for Android
 
-[한국어 홈](../README_ko.md) · [English](../README.md) · [변경 이력](../CHANGELOG.md) · [빌드](#빌드)
+[한국어 홈](../README.md) · [English](../README_en.md) · [简体中文](../README_zh.md) · [변경 이력](../CHANGELOG.md) · [빌드](#빌드)
 
 쓰던 키보드를 그대로 두고, 입력창 옆의 작은 마이크로 받아씁니다. 삼성 키보드나 Gboard를 교체할 필요가 없습니다.
 

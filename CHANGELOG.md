@@ -1,6 +1,6 @@
 # Ultra STT · Changelog / 변경 이력
 
-[English](README.md) · [한국어](README_ko.md) · [Android](android/README.md) · [Published builds / 배포 파일](https://github.com/toughCSB/ultra-stt/releases)
+[한국어](README.md) · [English](README_en.md) · [简体中文](README_zh.md) · [Android](android/README.md) · [Published builds / 배포 파일](https://github.com/toughCSB/ultra-stt/releases)
 
 Versions below describe source changes. Only the downloads page lists published packages.
 

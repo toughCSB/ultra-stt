@@ -4,7 +4,7 @@
 
 **대상:** Windows x64·macOS Apple Silicon·Android 개인 설치
 
-[제품 안내](../README_ko.md) · [기능 사양](FEATURES.md)
+[제품 안내](../README.md) · [기능 사양](FEATURES.md)
 
 ## 테스트·설치 결과
 
