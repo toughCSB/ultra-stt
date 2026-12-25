@@ -15,11 +15,10 @@ Branch: `codex/desktop-settings-simplification` at `a04937a`, based on local `ma
 
 ## High-Level Status
 
-The main feature work and review fixes are implemented. The final full frontend/Rust suites, lint, strict Clippy, production build, debug app bundle, and packaged native visual pass are green. This is not yet a signed release recommendation because Windows/Linux real-device smoke tests, macOS signed/notarized package behavior, Gmail Automation permission flow, account password backend flows, and updater end-to-end release flow still need real-environment verification.
+The main feature work and review fixes are implemented. The final full frontend/Rust suites, lint, strict Clippy, production build, debug app bundle, and packaged native visual pass are green. This is not yet a signed release recommendation because Windows real-device smoke tests, macOS signed/notarized package behavior, Gmail Automation permission flow, account password backend flows, and updater end-to-end release flow still need real-environment verification.
 
 ## Open GitHub Issue Review
 
-- `#76` Artix/Wayland crash: diagnostics and opt-in launch workarounds are implemented, but the reporter-specific crash is not confirmed fixed.
 - `#75` iOS support: not implemented and outside this desktop spec.
 - `#73` dictionary import/export: local import/export is implemented; trending-keyword import remains open.
 - `#72` local-first paths: Ollama keyless polish/model fetch and Custom Whisper onboarding bugs are fixed in code and tests; real endpoint smoke tests remain.
@@ -29,10 +28,8 @@ The main feature work and review fixes are implemented. The final full frontend/
 
 ## User-Visible Work Completed
 
-### GitHub issue #72 and #76 follow-up
+### GitHub issue #72 follow-up
 
-- Added spec:
-  `docs/superpowers/specs/2026-07-13-local-provider-and-linux-launch-hardening-design.md`.
 - Implemented #72 local provider fixes:
   - Added shared LLM key requirement helper.
   - Ollama is treated as keyless consistently.
@@ -44,15 +41,6 @@ The main feature work and review fixes are implemented. The final full frontend/
   - Keyed providers cannot request models until a key is entered.
   - Onboarding no longer silently switches an existing `custom-whisper` setup to a cloud provider.
   - Onboarding Custom Whisper test now uses `stt_custom_api_key`, `stt_custom_base_url`, and `stt_custom_model`.
-- Added #76 Linux launch hardening:
-  - Logs safe Linux launch diagnostics before WebView creation.
-  - Keeps existing NVIDIA + Wayland DMA-BUF workaround.
-  - Adds opt-in env switches:
-    - `OPENTYPELESS_DISABLE_WEBKIT_DMABUF=1`
-    - `OPENTYPELESS_DISABLE_WEBKIT_COMPOSITING=1`
-    - `OPENTYPELESS_FORCE_GDK_X11=1`
-    - `OPENTYPELESS_FORCE_SOFTWARE_GL=1`
-  - Does not claim Artix/AMD crash fixed; needs reporter logs/backtrace/strace.
 
 ### Settings simplification
 
@@ -134,11 +122,6 @@ Current defaults:
   - Ask: `Ctrl+.`
   - Translate: `Ctrl+Shift+/`
   - Mode: `hold`
-- Linux:
-  - Dictation: `Ctrl+/`
-  - Ask: `Ctrl+.`
-  - Translate: `Ctrl+Shift+/`
-  - Mode: `hold`
 
 RightAlt parsing/native support remains in lower-level code, but it is no longer the Windows default or recommended special chip.
 
@@ -201,7 +184,6 @@ RightAlt parsing/native support remains in lower-level code, but it is no longer
 - `src-tauri/src/lib.rs`
 - `src/lib/backup-settings.ts`
 - `src/components/AccountPage/index.tsx`
-- `docs/superpowers/specs/2026-07-13-local-provider-and-linux-launch-hardening-design.md`
 
 ## Verification Completed
 
@@ -238,7 +220,7 @@ Final verification after the review fixes:
 ## Release Readiness
 
 - Proposed next version: `v1.1.49` (the tag is unused in both GitHub repositories).
-- macOS and Linux signing/notarization secrets are configured in the CI repository.
+- macOS signing/notarization secrets are configured in the CI repository.
 - The Windows SignPath workflow builds and signs both MSI and NSIS packages, but the
   configured policy currently issues the SignPath OSS test certificate. It is useful
   for a dry run only and is not a publicly trusted production signature.
@@ -262,12 +244,6 @@ Final verification after the review fixes:
   - Defaults restored to Ctrl shortcuts and covered in frontend platform tests.
   - Needs real Windows smoke test for global shortcut behavior and translation shortcut `Ctrl+Shift+/`.
   - A macOS-hosted Windows cross-target check was attempted but stopped inside `ring`'s C build because the MSVC SDK header `assert.h` is unavailable; this does not replace a Windows build.
-- Linux:
-  - Defaults set and Wayland limitations exist in code.
-  - Needs real X11/Wayland smoke test.
-- Issue #76:
-  - Diagnostics and opt-in workarounds are implemented.
-  - The Artix/AMD crash still requires reporter confirmation and native backtrace/strace.
 - Issue #72:
   - Code/test fixes are implemented for keyless LLM and Custom Whisper onboarding.
   - A real Ollama smoke test and a real Custom Whisper endpoint smoke test are still recommended before closing.
@@ -314,12 +290,7 @@ Final verification after the review fixes:
    - Dictation `Ctrl+/`.
    - Ask `Ctrl+.`
    - Translate `Ctrl+Shift+/`.
-8. Linux:
-   - Dictation `Ctrl+/`.
-   - Ask `Ctrl+.`
-   - Translate `Ctrl+Shift+/`.
-   - Confirm Wayland copy/paste behavior.
-9. Release:
+8. Release:
    - Build signed macOS app.
    - Verify updater end-to-end.
 

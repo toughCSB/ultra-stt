@@ -89,11 +89,9 @@
     "stt_failed": "La reconnaissance vocale a échoué. {{details}}",
     "stt_no_speech_detected": "Aucune parole détectée. Veuillez réessayer.",
     "output_fallback_clipboard": "La sortie de texte a échoué. Le résultat a été copié dans le presse-papiers. {{details}}",
-    "output_wayland_unsupported": "La saisie directe n’est pas disponible dans cette session Wayland. Le résultat a été copié dans le presse-papiers.",
     "accessibility_required": "L'autorisation d'accessibilité manque. Le résultat a été copié dans le presse-papiers.",
     "output_streaming_partial": "L'insertion en streaming s'est arrêtée trop tôt. Le texte inséré a été conservé. {{details}}",
-    "llm_failed": "Le polissage IA a échoué. Le texte original a été sorti à la place. {{details}}",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "llm_failed": "Le polissage IA a échoué. Le texte original a été sorti à la place. {{details}}"
   },
   "home": {
     "loadedRecordings": "{{count}} enregistrements chargés",
@@ -240,15 +238,13 @@
       "stt_failed": "Échec STT",
       "stt_no_speech_detected": "Pas de voix",
       "output_fallback_clipboard": "Copié",
-      "output_wayland_unsupported": "Copié",
       "llm_failed": "Échec IA",
       "accessibility_required": "Accès requis",
       "stt_not_configured": "Configurer STT",
       "stt_connection_failed": "STT hors ligne",
       "audio_failed": "Micro échoué",
       "output_failed": "Échec sortie",
-      "unknown": "Erreur",
-      "output_wayland_clipboard_copy_only": "Copied"
+      "unknown": "Erreur"
     }
   },
   "settings": {
@@ -477,11 +473,9 @@
     "unsavedChanges": "Vous avez des modifications non enregistrées",
     "autoDetect": "Détection automatique",
     "llmModelPlaceholder": "ex: gpt-4o-mini",
-    "waylandHotkeyLimited": "Global hotkeys are limited on Wayland. Use the tray or app button if this shortcut does not respond.",
     "hotkeyRegistrationFailed": "Shortcut could not be registered in this session.",
     "hotkeyConflict": "Dictation and Ask shortcuts cannot be the same.",
     "hotkeyInvalid": "One shortcut is invalid. Record a new key combination.",
-    "waylandClipboardCopyOnly": "On Wayland, clipboard mode copies text only. Paste manually to avoid system permission prompts.",
     "diagnostics": "Diagnostics",
     "healthReady": "Ready",
     "healthChecking": "Checking",

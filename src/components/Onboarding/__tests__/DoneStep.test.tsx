@@ -77,7 +77,6 @@ describe('DoneStep', () => {
   it.each([
     ['macOS', 'Fn', 'Fn+Space', 'toggle', 'Press Fn', 'Ask Anything Fn+Space'],
     ['Windows', 'Ctrl+/', 'Ctrl+.', 'hold', 'Hold Ctrl+/', 'Ask Anything Ctrl+.'],
-    ['Linux', 'Ctrl+/', 'Ctrl+.', 'hold', 'Hold Ctrl+/', 'Ask Anything Ctrl+.'],
   ])(
     'teaches current %s shortcuts and capsule controls during onboarding',
     (_platform, hotkey, askHotkey, mode, dictationTitle, askTitle) => {

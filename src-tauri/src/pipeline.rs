@@ -386,31 +386,23 @@ fn streaming_insert_strategy_for_config(
     config: &storage::AppConfig,
     has_selected_text: bool,
     accessibility_trusted: bool,
-    keyboard_available: bool,
 ) -> Option<output::InsertionStrategy> {
     if !config.streaming_insert_enabled || has_selected_text || !accessibility_trusted {
         return None;
     }
 
-    let strategy = output::InsertionStrategy::from_config_value(&config.insertion_strategy)
-        .direct_streaming_strategy()?;
-    if strategy == output::InsertionStrategy::Keyboard && !keyboard_available {
-        return None;
-    }
-
-    Some(strategy)
+    output::InsertionStrategy::from_config_value(&config.insertion_strategy)
+        .direct_streaming_strategy()
 }
 
 fn streaming_insert_strategy_for_runtime(
     config: &storage::AppConfig,
     selected_text: Option<&str>,
 ) -> Option<output::InsertionStrategy> {
-    let keyboard_available = output::keyboard::check_keyboard_available().is_ok();
     streaming_insert_strategy_for_config(
         config,
         selected_text_has_content(selected_text),
         is_accessibility_trusted(),
-        keyboard_available,
     )
 }
 
@@ -3571,10 +3563,6 @@ impl PipelineHandle {
             .clone()?;
         let strategy = output::InsertionStrategy::from_config_value(&config.insertion_strategy)
             .direct_streaming_strategy()
-            .filter(|strategy| {
-                *strategy != output::InsertionStrategy::Keyboard
-                    || output::keyboard::check_keyboard_available().is_ok()
-            })
             .filter(|_| is_accessibility_trusted());
         let Some(strategy) = strategy else {
             tracing::warn!("Live typing has no direct insert path; text is output on stop");
@@ -3889,33 +3877,8 @@ impl PipelineHandle {
         } else {
             configured_strategy
         };
-        let (strategy, accessibility_warning) =
+        let (effective_strategy, accessibility_warning) =
             effective_strategy_for_accessibility(requested_strategy, is_accessibility_trusted());
-
-        // Linux: check keyboard availability before attempting
-        let effective_strategy = if strategy.needs_keyboard_access() {
-            if let Err(reason) = output::keyboard::check_keyboard_available() {
-                if reason == "wayland_unsupported" {
-                    tracing::warn!(
-                        "Keyboard output not supported on Wayland, falling back to clipboard"
-                    );
-                    let ue = crate::error::UserError {
-                        code: "output_wayland_unsupported".to_string(),
-                        details: None,
-                        retry_count: 0,
-                    };
-                    self.events.send("pipeline:warning", &ue);
-                    output::InsertionStrategy::ClipboardPaste
-                } else {
-                    tracing::warn!("xdotool not found, keyboard output may fail: {}", reason);
-                    strategy
-                }
-            } else {
-                strategy
-            }
-        } else {
-            strategy
-        };
 
         let clipboard_options = output::clipboard::ClipboardOutputOptions {
             restore_after_paste: config.restore_clipboard_after_paste,
@@ -4483,7 +4446,7 @@ mod tests {
         let config = storage::AppConfig::default();
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, true),
+            streaming_insert_strategy_for_config(&config, false, true),
             None
         );
     }
@@ -4497,7 +4460,7 @@ mod tests {
         config.insertion_strategy = "auto".to_string();
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, true),
+            streaming_insert_strategy_for_config(&config, false, true),
             Some(output::InsertionStrategy::Keyboard)
         );
     }
@@ -4510,36 +4473,32 @@ mod tests {
         };
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, true, true, true),
+            streaming_insert_strategy_for_config(&config, true, true),
             None
         );
 
         config.insertion_strategy = "clipboardPaste".to_string();
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, true),
+            streaming_insert_strategy_for_config(&config, false, true),
             None
         );
     }
 
     #[test]
-    fn streaming_insert_strategy_requires_accessibility_and_keyboard_availability() {
+    fn streaming_insert_strategy_requires_accessibility() {
         let config = storage::AppConfig {
             streaming_insert_enabled: true,
             ..storage::AppConfig::default()
         };
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, false, true),
-            None
-        );
-        assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, false),
+            streaming_insert_strategy_for_config(&config, false, false),
             None
         );
     }
 
     #[test]
-    fn streaming_insert_strategy_allows_windows_sendinput_without_keyboard_check() {
+    fn streaming_insert_strategy_allows_windows_sendinput() {
         let mut config = storage::AppConfig {
             streaming_insert_enabled: true,
             ..storage::AppConfig::default()
@@ -4547,7 +4506,7 @@ mod tests {
         config.insertion_strategy = "windowsSendInput".to_string();
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, false),
+            streaming_insert_strategy_for_config(&config, false, true),
             Some(output::InsertionStrategy::WindowsSendInput)
         );
     }

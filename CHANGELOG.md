@@ -80,7 +80,6 @@ The following entries predate this Ultra STT history. Their platform and service
 
 ### Added
 - Typeless-style default shortcuts: macOS `Fn`, Windows `Right Alt`, with separate Ask and translate shortcuts.
-- Linux keeps conservative defaults: `Ctrl+/` for dictation and `Ctrl+.` for Ask Anything.
 - Lightweight Ask Anything flow with capsule recording/thinking states and a compact answer note.
 - Selected-text context for Ask and polish, with safe truncation and explicit intent routing.
 - Built-in scenes, local custom scenes, scene activation metadata, and import/export.
@@ -124,5 +123,5 @@ The following entries predate this Ultra STT history. Their platform and service
 - Auto-start on login
 - Optional Cloud (Pro) subscription for managed STT/LLM quota
 - BYOK (Bring Your Own Key) mode — fully functional without any cloud dependency
-- Cross-platform support: Windows, macOS, Linux
-- CI/CD with automated builds for all three platforms
+- Cross-platform support: Windows, macOS
+- CI/CD with automated builds

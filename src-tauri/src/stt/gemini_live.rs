@@ -57,13 +57,6 @@ fn key() -> Result<String, AppError> {
     decode_key(raw)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-fn key() -> Result<String, AppError> {
-    Err(failure(
-        "이 기기에는 공유 Google 키가 설정되어 있지 않습니다.",
-    ))
-}
-
 #[cfg(any(windows, target_os = "macos", test))]
 fn decode_key(raw: Vec<u8>) -> Result<String, AppError> {
     let invalid = || failure("저장된 키 형식을 확인하세요.");

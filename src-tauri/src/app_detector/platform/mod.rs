@@ -4,8 +4,6 @@ use super::types::ContextSignals;
 use super::types::TargetAppGuard;
 use super::types::{BrowserAccessStatus, BrowserTarget};
 
-#[cfg(target_os = "linux")]
-mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
@@ -35,14 +33,6 @@ pub(crate) fn default_source() -> Arc<dyn ContextSignalSource> {
         uia_worker::warm_up();
         Arc::new(windows::WindowsContextSource)
     }
-    #[cfg(target_os = "linux")]
-    {
-        Arc::new(linux::LinuxContextSource)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
-        Arc::new(UnsupportedContextSource)
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -59,15 +49,6 @@ pub(crate) fn restore_target_application(target: &TargetAppGuard) -> bool {
     {
         windows::restore_target_application(target)
     }
-    #[cfg(target_os = "linux")]
-    {
-        linux::restore_target_application(target)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
-        let _ = target;
-        false
-    }
 }
 
 pub(crate) fn request_browser_access(target: BrowserTarget) -> BrowserAccessStatus {
@@ -79,15 +60,5 @@ pub(crate) fn request_browser_access(target: BrowserTarget) -> BrowserAccessStat
     {
         let _ = target;
         BrowserAccessStatus::NotApplicable
-    }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-struct UnsupportedContextSource;
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-impl ContextSignalSource for UnsupportedContextSource {
-    fn collect(&self) -> Option<ContextSignals> {
-        None
     }
 }

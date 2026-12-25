@@ -51,8 +51,6 @@ body:
         - Windows 10
         - macOS 15 (Sequoia)
         - macOS 14 (Sonoma)
-        - Ubuntu 24.04
-        - Other Linux
         - Other
     validations:
       required: true

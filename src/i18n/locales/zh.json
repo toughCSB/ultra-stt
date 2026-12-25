@@ -89,11 +89,9 @@
     "stt_failed": "语音识别失败。{{details}}",
     "stt_no_speech_detected": "未检测到语音，请重试。",
     "output_fallback_clipboard": "文本输出失败，结果已改为复制到剪贴板。{{details}}",
-    "output_wayland_unsupported": "当前 Wayland 会话无法直接输入，结果已复制到剪贴板。",
     "accessibility_required": "缺少辅助功能权限，结果已复制到剪贴板。",
     "output_streaming_partial": "流式插入提前停止，已保留插入的文本。{{details}}",
-    "llm_failed": "AI 润色失败，已改为输出原始文本。{{details}}",
-    "output_wayland_clipboard_copy_only": "已复制到剪贴板。Wayland 下需要手动粘贴。"
+    "llm_failed": "AI 润色失败，已改为输出原始文本。{{details}}"
   },
   "home": {
     "loadedRecordings": "已加载 {{count}} 条记录",
@@ -240,15 +238,13 @@
       "stt_failed": "STT 失败",
       "stt_no_speech_detected": "未听到语音",
       "output_fallback_clipboard": "已复制",
-      "output_wayland_unsupported": "已复制",
       "llm_failed": "润色失败",
       "accessibility_required": "需要权限",
       "stt_not_configured": "配置 STT",
       "stt_connection_failed": "STT 连接失败",
       "audio_failed": "麦克风失败",
       "output_failed": "输出失败",
-      "unknown": "出错了",
-      "output_wayland_clipboard_copy_only": "已复制"
+      "unknown": "出错了"
     }
   },
   "settings": {
@@ -477,11 +473,9 @@
     "grantPermission": "授权",
     "unsavedChanges": "你有未保存的更改",
     "llmModelPlaceholder": "例如 gpt-4o-mini",
-    "waylandHotkeyLimited": "Wayland 下全局热键受系统限制。如果快捷键无响应，请用托盘或应用内按钮开始录音。",
     "hotkeyRegistrationFailed": "当前会话无法注册这个快捷键。",
     "hotkeyConflict": "听写和 Ask 快捷键不能相同。",
     "hotkeyInvalid": "有一个快捷键无效，请重新录制组合键。",
-    "waylandClipboardCopyOnly": "Wayland 下剪贴板模式只会复制文本，需要手动粘贴，以避免系统权限弹窗。",
     "diagnostics": "状态检查",
     "healthReady": "就绪",
     "healthChecking": "检查中",

@@ -8,12 +8,7 @@ import {
   useAppStore,
 } from '../../stores/appStore'
 import type { HotkeyMode, OutputMode, ShortcutBinding } from '../../stores/appStore'
-import {
-  getPlatformCapabilities,
-  getHotkeyStatus,
-  resumeHotkey,
-  startAskFlow,
-} from '../../lib/tauri'
+import { getHotkeyStatus, resumeHotkey, startAskFlow } from '../../lib/tauri'
 import type { HotkeyStatus } from '../../lib/tauri'
 import { SegmentedControl } from './shared/SegmentedControl'
 import { Toggle } from './shared/Toggle'
@@ -25,8 +20,6 @@ const MAC_ACCESSIBILITY_HOTKEY_ERROR = 'Accessibility permission may be denied'
 export function GeneralPane() {
   const config = useAppStore((s) => s.config)
   const updateConfig = useAppStore((s) => s.updateConfig)
-  const platformCapabilities = useAppStore((s) => s.platformCapabilities)
-  const setPlatformCapabilities = useAppStore((s) => s.setPlatformCapabilities)
   const hotkeyRegistrationError = useAppStore((s) => s.hotkeyRegistrationError)
   const setHotkeyRegistrationError = useAppStore((s) => s.setHotkeyRegistrationError)
   const accessibilityTrusted = useAppStore((s) => s.accessibilityTrusted)
@@ -35,15 +28,6 @@ export function GeneralPane() {
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const accessibilityRecoveryAttemptedRef = useRef(false)
-
-  useEffect(() => {
-    if (platformCapabilities) return
-    getPlatformCapabilities()
-      .then(setPlatformCapabilities)
-      .catch((err) => {
-        console.error('Failed to load platform capabilities:', err)
-      })
-  }, [platformCapabilities, setPlatformCapabilities])
 
   useEffect(() => {
     let cancelled = false
@@ -206,11 +190,6 @@ export function GeneralPane() {
         <p className="mt-2 text-[12px] leading-relaxed text-text-tertiary">
           {t('settings.singleKeyHotkeyHint')}
         </p>
-        {platformCapabilities && !platformCapabilities.globalHotkeyReliable && (
-          <p className="mt-2 rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] leading-relaxed text-text-secondary">
-            {t('settings.waylandHotkeyLimited')}
-          </p>
-        )}
         {hotkeyRegistrationError && !registrationErrorCoveredByAccessibilityBanner && (
           <p className="mt-2 rounded-[8px] border border-error/30 bg-error/10 px-3 py-2 text-[12px] leading-relaxed text-error">
             {t('settings.hotkeyRegistrationFailed')}
@@ -272,13 +251,6 @@ export function GeneralPane() {
             })
           }}
         />
-        {config.output_mode === 'clipboard' &&
-          platformCapabilities &&
-          !platformCapabilities.clipboardAutoPasteReliable && (
-            <p className="mt-2 rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] leading-relaxed text-text-secondary">
-              {t('settings.waylandClipboardCopyOnly')}
-            </p>
-          )}
       </Section>
 
       <Section title={t('settings.startup')}>

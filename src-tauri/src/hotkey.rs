@@ -1561,18 +1561,6 @@ mod tests {
                 .any(|entry| entry.role == HotkeyRole::TranslateSelection));
             assert!(plan.native.is_empty());
         }
-
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        {
-            assert!(plan
-                .global
-                .iter()
-                .any(|entry| entry.role == HotkeyRole::Dictation));
-            assert!(!plan
-                .native
-                .iter()
-                .any(|entry| entry.role == HotkeyRole::Dictation));
-        }
     }
 
     #[test]
@@ -1779,10 +1767,6 @@ mod tests {
             NativeHotkeyTrigger::Fn,
             "windows"
         ));
-        assert!(!native_trigger_supported_on_platform(
-            NativeHotkeyTrigger::Fn,
-            "linux"
-        ));
     }
 
     #[test]
@@ -1806,7 +1790,6 @@ mod tests {
             assert!(native_trigger_from_binding(&binding).is_some());
             assert!(binding_is_valid_for_platform(&binding, "windows"));
             assert!(binding_is_valid_for_platform(&binding, "macos"));
-            assert!(!binding_is_valid_for_platform(&binding, "linux"));
         }
         assert_eq!(
             storage::ShortcutBinding::from_hotkey("RControl")

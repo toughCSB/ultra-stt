@@ -77,11 +77,6 @@ pub fn capture_selected_text() -> Option<String> {
         .flatten()
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub fn capture_selected_text() -> Option<String> {
-    capture_selected_text_from_clipboard()
-}
-
 #[cfg(not(target_os = "macos"))]
 fn capture_selected_text_from_clipboard() -> Option<String> {
     let mut clipboard = arboard::Clipboard::new().ok()?;

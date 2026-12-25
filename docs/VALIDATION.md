@@ -106,7 +106,7 @@ cargo test --locked --lib --manifest-path src-tauri/Cargo.toml
 - **Mac 최종 acceptance:** 최신 설치 후 평소 마이크·입력창·물리적 Esc 확인이 남는다.
 - **Mac 원격의 고급 설정:** 현재는 모드·활성 여부만 전달한다. 로컬 선택 텍스트·번역·씬·사전 설정 전체를 전달하지 않는다.
 - **기록 그래프:** 전체 DB가 아닌 현재 불러온 최대 200건 기준이다. 처리 시간은 세션의 마지막 작업 기준이다.
-- **플랫폼:** Windows x64·Mac arm64 외 Linux·Mac Intel·Windows ARM은 이번 설치 검증 대상이 아니다.
+- **플랫폼:** Windows x64·Mac arm64 외 Mac Intel·Windows ARM은 이번 설치 검증 대상이 아니다.
 - **배포:** [개인 프리뷰 2](https://github.com/toughCSB/ultra-stt/releases/tag/v1.1.62-personal.2)는 Android .9와 이전 그대로인 Windows·Mac 수동 설치 파일을 제공한다. Windows 미서명·Mac ad-hoc 서명·Android debug APK이며, 자동 업데이트용 서명 패키지·`latest.json`은 게시하지 않는다. 개인 Mac 서명은 notarization이 아니다.
 - **집 PC:** SB 연결과 실제 음성→커서 입력은 확인했다. 사용자가 기존 무반응 보고를 “녹음창이 다른 창 뒤에 가려진 것”으로 정정했다. 최상단 표시 수정본 설치 후 다른 창 위에 잘 뜬다는 실사용 확인을 받았다. 단축키(Ctrl+/)·설정은 유지했고 절전 복구 서비스·새 프로그램은 추가하지 않았다. 당시 정확히 어떤 창이 가렸는지는 기록이 없으며, 이 수정이 모든 절전 관련 문제를 해결했다는 의미는 아니다. 원격 받아쓰기에 집 PC의 별도 Codex 로그인은 필요 없다.
 - **모바일:** Android .9는 18개 기기 시나리오 및 실제 위젯 진입 검증을 통과했다. 이전 .5에서 HTTPS·잘못된 인증 거부 등을 포함한 통신 10개 검사와 사용자 실발화 입력이 확인됐다. 최신 .9 자동 검사는 발화를 업로드하지 않았으며 서버 왕복·문장 삽입·자동 완료의 새 전체 경로 확인을 의미하지 않는다. 모든 외부 편집기를 검증한 것은 아니다. iOS는 브라우저 복사·공유 단계다. [Android 범위·설정·검증](../android/README.md).

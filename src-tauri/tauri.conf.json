@@ -100,13 +100,6 @@
       "minimumSystemVersion": "10.15",
       "entitlements": "./Entitlements.plist",
       "infoPlist": "./Info.plist"
-    },
-    "linux": {
-      "appimage": {
-        "files": {
-          ".DirIcon": "icons/icon.png"
-        }
-      }
     }
   }
 }

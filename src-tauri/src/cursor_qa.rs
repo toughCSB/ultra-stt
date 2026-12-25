@@ -241,11 +241,6 @@ fn clock_ns() -> Option<(&'static str, u64)> {
     Some(("windows_qpc_ns", u64::try_from(nanos).ok()?))
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn clock_ns() -> Option<(&'static str, u64)> {
-    None
-}
-
 #[cfg(target_os = "windows")]
 fn host_name() -> Option<String> {
     std::env::var("COMPUTERNAME").ok()
@@ -264,11 +259,6 @@ fn host_name() -> Option<String> {
         .to_str()
         .ok()
         .map(str::to_string)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn host_name() -> Option<String> {
-    None
 }
 
 #[cfg(test)]

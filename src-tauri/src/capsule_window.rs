@@ -28,11 +28,6 @@ pub fn raise_capsule(window: tauri::WebviewWindow) -> Result<(), String> {
             let _: () = msg_send![native, orderFrontRegardless];
         })
         .map_err(|error| error.to_string());
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    window
-        .set_always_on_top(true)
-        .map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -291,11 +286,6 @@ fn foreground_monitor_point() -> Option<(f64, f64)> {
 #[cfg(target_os = "macos")]
 fn foreground_monitor_point() -> Option<(f64, f64)> {
     macos_target_display::foreground_monitor_point()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn foreground_monitor_point() -> Option<(f64, f64)> {
-    None
 }
 
 #[cfg(any(target_os = "macos", test))]

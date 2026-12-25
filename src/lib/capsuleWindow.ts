@@ -80,7 +80,7 @@ export async function tauriCapsuleWindow(): Promise<CapsuleWindow> {
     raise: raiseCapsule,
     setFocusable: (focusable) => win.setFocusable(focusable).catch(() => {}),
     setSize: ({ width, height }) => win.setSize(new LogicalSize(width, height)).catch(() => {}),
-    // macOS positions windows in logical points; Windows and Linux in physical pixels.
+    // macOS positions windows in logical points; Windows in physical pixels.
     setPosition: (point, scale) =>
       win
         .setPosition(

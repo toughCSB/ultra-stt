@@ -11,7 +11,7 @@ OpenTypeless was built in a single day with the help of Claude Code — demonstr
 ## Core Principles
 
 - **Privacy first**: BYOK (Bring Your Own Key) model. Your API keys stay on your machine. No mandatory cloud accounts, no telemetry.
-- **Cross-platform**: Windows, macOS, and Linux via Tauri.
+- **Cross-platform**: Windows and macOS via Tauri.
 - **Open source**: MIT licensed. Transparent development, community-driven roadmap.
 - **Provider agnostic**: Support multiple STT and LLM providers. No vendor lock-in.
 

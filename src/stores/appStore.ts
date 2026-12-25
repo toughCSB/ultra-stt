@@ -97,14 +97,6 @@ export interface HotkeyConfig {
   dictationMode: HotkeyMode
 }
 
-export interface PlatformCapabilities {
-  os: 'macos' | 'windows' | 'linux' | 'unknown'
-  sessionType: 'wayland' | 'x11' | 'unknown'
-  globalHotkeyReliable: boolean
-  keyboardOutputReliable: boolean
-  clipboardAutoPasteReliable: boolean
-}
-
 export interface HistoryEntry {
   id: number
   created_at: string
@@ -364,8 +356,6 @@ interface AppState {
   // macOS Accessibility permission
   accessibilityTrusted: boolean
   setAccessibilityTrusted: (trusted: boolean) => void
-  platformCapabilities: PlatformCapabilities | null
-  setPlatformCapabilities: (capabilities: PlatformCapabilities | null) => void
   hotkeyRegistrationError: string | null
   setHotkeyRegistrationError: (error: string | null) => void
 
@@ -1004,8 +994,6 @@ export const useAppStore = create<AppState>((set) => ({
 
   accessibilityTrusted: true,
   setAccessibilityTrusted: (accessibilityTrusted) => set({ accessibilityTrusted }),
-  platformCapabilities: null,
-  setPlatformCapabilities: (platformCapabilities) => set({ platformCapabilities }),
   hotkeyRegistrationError: null,
   setHotkeyRegistrationError: (hotkeyRegistrationError) => set({ hotkeyRegistrationError }),
 

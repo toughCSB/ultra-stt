@@ -43,15 +43,4 @@ describe('appStore platform default shortcuts', () => {
     expect(config.hotkeys.ask).toEqual({ primary: '.', modifiers: ['Ctrl'] })
     expect(config.hotkeys.translate).toEqual({ primary: '/', modifiers: ['Ctrl', 'Shift'] })
   })
-
-  it('keeps conservative Ctrl shortcuts on Linux', async () => {
-    const config = await loadConfigForPlatform('Linux x86_64')
-
-    expect(config.hotkey).toBe('Ctrl+/')
-    expect(config.ask_hotkey).toBe('Ctrl+.')
-    expect(config.hotkey_mode).toBe('hold')
-    expect(config.hotkeys.dictation).toEqual({ primary: '/', modifiers: ['Ctrl'] })
-    expect(config.hotkeys.ask).toEqual({ primary: '.', modifiers: ['Ctrl'] })
-    expect(config.hotkeys.translate).toEqual({ primary: '/', modifiers: ['Ctrl', 'Shift'] })
-  })
 })

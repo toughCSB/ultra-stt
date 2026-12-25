@@ -89,11 +89,9 @@
     "stt_failed": "Speech recognition failed. {{details}}",
     "stt_no_speech_detected": "No speech detected. Please try again.",
     "output_fallback_clipboard": "Text output failed. The result was copied to clipboard instead. {{details}}",
-    "output_wayland_unsupported": "Direct typing is unavailable in this Wayland session. The result was copied to the clipboard.",
     "accessibility_required": "Accessibility permission is missing. The result was copied to clipboard.",
     "output_streaming_partial": "Streaming insert stopped early. The inserted text was kept. {{details}}",
-    "llm_failed": "AI polishing failed. The original text was output instead. {{details}}",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "llm_failed": "AI polishing failed. The original text was output instead. {{details}}"
   },
   "home": {
     "welcome": "Welcome to Ultra STT",
@@ -240,15 +238,13 @@
       "stt_failed": "STT failed",
       "stt_no_speech_detected": "No speech",
       "output_fallback_clipboard": "Copied",
-      "output_wayland_unsupported": "Copied",
       "llm_failed": "AI failed",
       "accessibility_required": "Need access",
       "stt_not_configured": "Set up STT",
       "stt_connection_failed": "STT offline",
       "audio_failed": "Mic failed",
       "output_failed": "Output failed",
-      "unknown": "Error",
-      "output_wayland_clipboard_copy_only": "Copied"
+      "unknown": "Error"
     }
   },
   "settings": {
@@ -477,11 +473,9 @@
     "grantPermission": "Grant Permission",
     "unsavedChanges": "You have unsaved changes",
     "llmModelPlaceholder": "e.g. gpt-4o-mini",
-    "waylandHotkeyLimited": "Global hotkeys are limited on Wayland. Use the tray or app button if this shortcut does not respond.",
     "hotkeyRegistrationFailed": "Shortcut could not be registered in this session.",
     "hotkeyConflict": "Dictation and Ask shortcuts cannot be the same.",
     "hotkeyInvalid": "One shortcut is invalid. Record a new key combination.",
-    "waylandClipboardCopyOnly": "On Wayland, clipboard mode copies text only. Paste manually to avoid system permission prompts.",
     "diagnostics": "Status check",
     "healthReady": "Ready",
     "healthChecking": "Checking",

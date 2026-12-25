@@ -5,7 +5,6 @@ import type {
   HistoryEntry,
   DictionaryEntry,
   CorrectionRule,
-  PlatformCapabilities,
   TranslationConfig,
   ContextFamily,
   FamilySceneAssignment,
@@ -313,10 +312,6 @@ export async function setCapsuleAutoHide(enabled: boolean): Promise<void> {
   return invoke('set_capsule_auto_hide', { enabled })
 }
 
-export async function getPlatformCapabilities(): Promise<PlatformCapabilities> {
-  return invoke('get_platform_capabilities')
-}
-
 export async function getHotkeyRegistrationError(): Promise<string | null> {
   return invoke('get_hotkey_registration_error')
 }
@@ -356,14 +351,12 @@ export interface HotkeyRoleStatus {
 }
 
 export interface HotkeyCapability {
-  platform: 'macos' | 'windows' | 'linux' | 'unknown' | string
-  sessionType: 'wayland' | 'x11' | 'unknown' | string
+  platform: 'macos' | 'windows' | string
   supportsGlobalHotkey: boolean
   supportsHoldMode: boolean
   supportsReleasedEdge: boolean
   supportsSideSpecificModifiers: boolean
   requiresAccessibilityPermission: boolean
-  statusHint: string | null
 }
 
 export interface HotkeyStatus {

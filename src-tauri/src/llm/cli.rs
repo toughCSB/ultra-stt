@@ -126,13 +126,6 @@ fn claude_executable() -> Result<PathBuf, AppError> {
     .ok_or_else(|| AppError::Config("Native Claude Code executable is unavailable".into()))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-fn claude_executable() -> Result<PathBuf, AppError> {
-    Err(AppError::Config(
-        "Claude Code CLI is unsupported on this desktop".into(),
-    ))
-}
-
 fn scrub_api_credentials(command: &mut tokio::process::Command) {
     for name in [
         "ANTHROPIC_API_KEY",

@@ -63,31 +63,10 @@ pub struct ClipboardOutput {
     options: ClipboardOutputOptions,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClipboardRestoreScope {
-    TextOnly,
-    BoundedMultiFormat,
-}
-
-pub fn clipboard_restore_scope() -> ClipboardRestoreScope {
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    {
-        ClipboardRestoreScope::BoundedMultiFormat
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        ClipboardRestoreScope::TextOnly
-    }
-}
-
 pub fn clipboard_available() -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         native::available()
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        arboard::Clipboard::new().is_ok()
     }
 }
 
@@ -115,35 +94,6 @@ impl ClipboardOutput {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn should_auto_paste_after_clipboard(session_type: &str) -> bool {
-    !session_type.eq_ignore_ascii_case("wayland")
-}
-
-#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ClipboardRestoreDecision {
-    Restore(String),
-    KeepOutput,
-}
-
-#[cfg(any(test, not(any(target_os = "windows", target_os = "macos"))))]
-fn clipboard_restore_decision(
-    restore_enabled: bool,
-    paste_succeeded: bool,
-    previous_text: Option<&str>,
-    current_text: Option<&str>,
-    inserted_text: &str,
-) -> ClipboardRestoreDecision {
-    if restore_enabled && paste_succeeded && current_text == Some(inserted_text) {
-        if let Some(previous_text) = previous_text {
-            return ClipboardRestoreDecision::Restore(previous_text.to_string());
-        }
-    }
-
-    ClipboardRestoreDecision::KeepOutput
-}
-
 fn clipboard_insert_result(paste_succeeded: bool, inserted_text: &str) -> InsertResult {
     if paste_succeeded {
         InsertResult::inserted(
@@ -156,103 +106,6 @@ fn clipboard_insert_result(paste_succeeded: bool, inserted_text: &str) -> Insert
             inserted_text.chars().count(),
         )
     }
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-#[derive(Debug)]
-struct PendingClipboardRestore {
-    latest_restore_id: u64,
-    original_text: Option<String>,
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-static NEXT_CLIPBOARD_RESTORE_ID: AtomicU64 = AtomicU64::new(1);
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-static PENDING_CLIPBOARD_RESTORE: Mutex<Option<PendingClipboardRestore>> = Mutex::new(None);
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn schedule_clipboard_restore(inserted_text: String, previous_text: Option<String>) {
-    let (restore_id, original_text) = remember_pending_clipboard_restore(previous_text);
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_RESTORE_DELAY_MS));
-        restore_clipboard_if_safe(inserted_text, original_text, restore_id);
-    });
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn remember_pending_clipboard_restore(previous_text: Option<String>) -> (u64, Option<String>) {
-    let restore_id = NEXT_CLIPBOARD_RESTORE_ID.fetch_add(1, Ordering::SeqCst);
-    let original_text = {
-        let mut pending = PENDING_CLIPBOARD_RESTORE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let original = pending
-            .as_ref()
-            .map(|batch| batch.original_text.clone())
-            .unwrap_or(previous_text);
-        *pending = Some(PendingClipboardRestore {
-            latest_restore_id: restore_id,
-            original_text: original.clone(),
-        });
-        original
-    };
-    (restore_id, original_text)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn is_latest_clipboard_restore(restore_id: u64) -> bool {
-    matches!(
-        PENDING_CLIPBOARD_RESTORE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref(),
-        Some(batch) if batch.latest_restore_id == restore_id
-    )
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn clear_pending_clipboard_restore(restore_id: u64) {
-    let mut pending = PENDING_CLIPBOARD_RESTORE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if matches!(pending.as_ref(), Some(batch) if batch.latest_restore_id == restore_id) {
-        pending.take();
-    }
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn restore_clipboard_if_safe(
-    inserted_text: String,
-    original_text: Option<String>,
-    restore_id: u64,
-) {
-    if !is_latest_clipboard_restore(restore_id) {
-        return;
-    }
-
-    let mut clipboard = match arboard::Clipboard::new() {
-        Ok(clipboard) => clipboard,
-        Err(error) => {
-            tracing::warn!("Failed to reopen clipboard for restore: {error}");
-            clear_pending_clipboard_restore(restore_id);
-            return;
-        }
-    };
-    let current_text = clipboard.get_text().ok();
-
-    if let ClipboardRestoreDecision::Restore(value) = clipboard_restore_decision(
-        true,
-        true,
-        original_text.as_deref(),
-        current_text.as_deref(),
-        &inserted_text,
-    ) {
-        if let Err(error) = clipboard.set_text(value) {
-            tracing::warn!("Failed to restore previous clipboard text: {error}");
-        }
-    }
-
-    clear_pending_clipboard_restore(restore_id);
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -418,8 +271,6 @@ fn simulate_paste(
             "Clipboard changed before paste; paste was not attempted".into(),
         ));
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let _ = expected_generation;
 
     use enigo::{Direction, Enigo, Keyboard, Settings};
     #[cfg(target_os = "macos")]
@@ -474,18 +325,6 @@ impl TextOutput for ClipboardOutput {
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             let written = native_write(&text, options.auto_paste, options.restore_after_paste)?;
 
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            let previous_text = {
-                let mut clipboard = arboard::Clipboard::new()
-                    .map_err(|e| AppError::Output(format!("Failed to access clipboard: {}", e)))?;
-                let previous_text = clipboard.get_text().ok();
-
-                clipboard
-                    .set_text(&text)
-                    .map_err(|e| AppError::Output(format!("Failed to set clipboard: {}", e)))?;
-                previous_text
-            };
-
             if !options.auto_paste {
                 return Ok(InsertResult::copied_fallback(
                     InsertionStrategy::ClipboardCopyOnly,
@@ -503,18 +342,8 @@ impl TextOutput for ClipboardOutput {
                 ));
             }
 
-            #[cfg(target_os = "linux")]
-            if !should_auto_paste_after_clipboard(&crate::platform::current_session_type()) {
-                return Ok(InsertResult::copied_fallback(
-                    InsertionStrategy::ClipboardCopyOnly,
-                    text.chars().count(),
-                ));
-            }
-
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             let expected_generation = Some(written.generation);
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            let expected_generation = None;
             if let Err(error) = simulate_paste(options.paste_shortcut, expected_generation, &guard)
             {
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -533,8 +362,6 @@ impl TextOutput for ClipboardOutput {
             if options.restore_after_paste {
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 schedule_native_restore(written.restore_id);
-                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-                schedule_clipboard_restore(text.clone(), previous_text);
             }
 
             Ok(clipboard_insert_result(true, &text))
@@ -551,56 +378,6 @@ impl TextOutput for ClipboardOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn wayland_clipboard_output_is_copy_only() {
-        assert!(!should_auto_paste_after_clipboard("wayland"));
-        assert!(!should_auto_paste_after_clipboard("WAYLAND"));
-    }
-
-    #[test]
-    fn x11_clipboard_output_keeps_auto_paste() {
-        assert!(should_auto_paste_after_clipboard("x11"));
-        assert!(should_auto_paste_after_clipboard("unknown"));
-    }
-
-    #[test]
-    fn clipboard_restore_decision_restores_only_after_successful_unchanged_paste() {
-        assert_eq!(
-            clipboard_restore_decision(true, true, Some("before"), Some("inserted"), "inserted"),
-            ClipboardRestoreDecision::Restore("before".to_string())
-        );
-    }
-
-    #[test]
-    fn clipboard_restore_decision_keeps_output_when_paste_failed() {
-        assert_eq!(
-            clipboard_restore_decision(true, false, Some("before"), Some("inserted"), "inserted"),
-            ClipboardRestoreDecision::KeepOutput
-        );
-    }
-
-    #[test]
-    fn clipboard_restore_decision_keeps_user_changed_clipboard() {
-        assert_eq!(
-            clipboard_restore_decision(
-                true,
-                true,
-                Some("before"),
-                Some("user-copied-something-else"),
-                "inserted",
-            ),
-            ClipboardRestoreDecision::KeepOutput
-        );
-    }
-
-    #[test]
-    fn clipboard_restore_decision_respects_disabled_restore() {
-        assert_eq!(
-            clipboard_restore_decision(false, true, Some("before"), Some("inserted"), "inserted"),
-            ClipboardRestoreDecision::KeepOutput
-        );
-    }
 
     #[test]
     fn paste_shortcut_defaults_unknown_values_to_ctrl_v() {
@@ -631,17 +408,6 @@ mod tests {
         assert_eq!(result.strategy_used, InsertionStrategy::ClipboardPaste);
         assert_eq!(result.chars_inserted, 0);
         assert_eq!(result.chars_copied, 10);
-    }
-
-    #[test]
-    fn clipboard_restore_scope_matches_platform() {
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        assert_eq!(
-            clipboard_restore_scope(),
-            ClipboardRestoreScope::BoundedMultiFormat
-        );
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        assert_eq!(clipboard_restore_scope(), ClipboardRestoreScope::TextOnly);
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]

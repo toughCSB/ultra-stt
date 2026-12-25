@@ -18,7 +18,6 @@ const requiredErrorKeys = [
   'stt_failed',
   'stt_no_speech_detected',
   'output_fallback_clipboard',
-  'output_wayland_unsupported',
   'accessibility_required',
   'output_streaming_partial',
   'llm_failed',
@@ -30,7 +29,6 @@ const requiredCapsuleErrorKeys = [
   'stt_failed',
   'stt_no_speech_detected',
   'output_fallback_clipboard',
-  'output_wayland_unsupported',
   'accessibility_required',
   'llm_failed',
   'stt_not_configured',
@@ -65,16 +63,5 @@ describe('localized error messages', () => {
         expect(value?.trim(), `${locale}.capsule.errors.${key}`).not.toBe('')
       }
     }
-  })
-
-  it('describes the Wayland fallback as session-specific instead of unsupported', () => {
-    expect(en.errors.output_wayland_unsupported).toBe(
-      'Direct typing is unavailable in this Wayland session. The result was copied to the clipboard.',
-    )
-    expect(zh.errors.output_wayland_unsupported).toBe(
-      '当前 Wayland 会话无法直接输入，结果已复制到剪贴板。',
-    )
-    expect(en.errors.output_wayland_unsupported).not.toContain('not supported')
-    expect(zh.errors.output_wayland_unsupported).not.toContain('暂不支持')
   })
 })

@@ -218,7 +218,7 @@ pub enum BrowserAccessStatus {
 }
 
 impl BrowserAccessStatus {
-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
+    #[cfg(any(target_os = "windows", test))]
     pub(crate) fn for_unavailable_url_adapter(is_supported_browser: bool) -> Self {
         if is_supported_browser {
             Self::Unknown

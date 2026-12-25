@@ -123,8 +123,6 @@ fn private_file(path: &Path, create_new: bool) -> io::Result<File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
-        #[cfg(target_os = "linux")]
-        options.custom_flags(0o400000); // O_NOFOLLOW
         #[cfg(target_os = "macos")]
         options.custom_flags(0x100); // O_NOFOLLOW
     }
@@ -165,11 +163,6 @@ fn private_read(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     }
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(0o400000);
-    }
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::OpenOptionsExt;

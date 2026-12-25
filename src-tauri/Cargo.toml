@@ -75,10 +75,6 @@ keyring = { version = "3.6.3", default-features = false, features = ["apple-nati
 block2 = "0.5"
 objc2 = { version = "0.5", features = ["exception"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust"] }
-libloading = "0.8"
-
 [dev-dependencies]
 plist = "1"
 tauri = { version = "=2.11.2", features = ["test"] }

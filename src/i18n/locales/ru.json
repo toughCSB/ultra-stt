@@ -89,11 +89,9 @@
     "stt_failed": "Распознавание речи не удалось. {{details}}",
     "stt_no_speech_detected": "Речь не обнаружена. Попробуйте еще раз.",
     "output_fallback_clipboard": "Не удалось вывести текст. Результат скопирован в буфер обмена. {{details}}",
-    "output_wayland_unsupported": "Прямой ввод недоступен в текущем сеансе Wayland. Результат скопирован в буфер обмена.",
     "accessibility_required": "Нет разрешения на универсальный доступ. Результат скопирован в буфер обмена.",
     "output_streaming_partial": "Потоковая вставка остановилась раньше времени. Вставленный текст сохранен. {{details}}",
-    "llm_failed": "ИИ-обработка не удалась. Вместо нее выведен исходный текст. {{details}}",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "llm_failed": "ИИ-обработка не удалась. Вместо нее выведен исходный текст. {{details}}"
   },
   "home": {
     "loadedRecordings": "Загружено записей: {{count}}",
@@ -240,15 +238,13 @@
       "stt_failed": "Сбой STT",
       "stt_no_speech_detected": "Нет речи",
       "output_fallback_clipboard": "Скопировано",
-      "output_wayland_unsupported": "Скопировано",
       "llm_failed": "Сбой AI",
       "accessibility_required": "Нужен доступ",
       "stt_not_configured": "Настройте STT",
       "stt_connection_failed": "STT офлайн",
       "audio_failed": "Сбой микрофона",
       "output_failed": "Сбой вывода",
-      "unknown": "Ошибка",
-      "output_wayland_clipboard_copy_only": "Copied"
+      "unknown": "Ошибка"
     }
   },
   "settings": {
@@ -477,11 +473,9 @@
     "unsavedChanges": "У вас есть несохранённые изменения",
     "autoDetect": "Автоопределение",
     "llmModelPlaceholder": "напр. gpt-4o-mini",
-    "waylandHotkeyLimited": "Global hotkeys are limited on Wayland. Use the tray or app button if this shortcut does not respond.",
     "hotkeyRegistrationFailed": "Shortcut could not be registered in this session.",
     "hotkeyConflict": "Dictation and Ask shortcuts cannot be the same.",
     "hotkeyInvalid": "One shortcut is invalid. Record a new key combination.",
-    "waylandClipboardCopyOnly": "On Wayland, clipboard mode copies text only. Paste manually to avoid system permission prompts.",
     "diagnostics": "Diagnostics",
     "healthReady": "Ready",
     "healthChecking": "Checking",

@@ -40,5 +40,3 @@
 *.exe binary
 *.msi binary
 *.dmg binary
-*.deb binary
-*.AppImage binary

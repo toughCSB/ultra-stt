@@ -116,13 +116,6 @@ vi.mock('../../../lib/tauri', () => ({
   checkAccessibilityPermission: vi.fn().mockResolvedValue(true),
   requestAccessibilityPermission: vi.fn().mockResolvedValue(true),
   waitForAccessibilityPermission: vi.fn().mockResolvedValue(true),
-  getPlatformCapabilities: vi.fn().mockResolvedValue({
-    os: 'macos',
-    sessionType: 'unknown',
-    globalHotkeyReliable: true,
-    keyboardOutputReliable: true,
-    clipboardAutoPasteReliable: true,
-  }),
   getHotkeyRegistrationError: vi.fn().mockResolvedValue(null),
   getHotkeyStatus: vi.fn().mockResolvedValue({
     dictation: { value: 'Ctrl+/', valid: true },
@@ -157,13 +150,11 @@ vi.mock('../../../lib/tauri', () => ({
     ],
     capability: {
       platform: 'macos',
-      sessionType: 'unknown',
       supportsGlobalHotkey: true,
       supportsHoldMode: true,
       supportsReleasedEdge: true,
       supportsSideSpecificModifiers: false,
       requiresAccessibilityPermission: false,
-      statusHint: null,
     },
   }),
   getSystemDiagnostics: vi.fn().mockResolvedValue({
@@ -305,13 +296,11 @@ function mockHotkeyStatus(overrides: Partial<HotkeyStatus> = {}): HotkeyStatus {
     ],
     capability: {
       platform: 'macos',
-      sessionType: 'unknown',
       supportsGlobalHotkey: true,
       supportsHoldMode: true,
       supportsReleasedEdge: true,
       supportsSideSpecificModifiers: false,
       requiresAccessibilityPermission: false,
-      statusHint: null,
     },
     ...overrides,
   }
@@ -439,14 +428,6 @@ describe('Settings tab 切换', () => {
     renderSettings()
 
     expect(screen.queryByText('Unsaved changes')).toBeNull()
-  })
-
-  it('does not show a Wayland limitation while platform capabilities are still loading', () => {
-    useAppStore.getState().setPlatformCapabilities(null)
-
-    renderSettings()
-
-    expect(screen.queryByText('settings.waylandHotkeyLimited')).toBeNull()
   })
 
   it('General pane starts Ask recording from a lightweight Try Ask entry', async () => {
@@ -639,13 +620,6 @@ describe('Settings tab 切换', () => {
     Object.defineProperty(window.navigator, 'platform', {
       value: 'Win32',
       configurable: true,
-    })
-    useAppStore.getState().setPlatformCapabilities({
-      os: 'windows',
-      sessionType: 'unknown',
-      globalHotkeyReliable: true,
-      keyboardOutputReliable: true,
-      clipboardAutoPasteReliable: true,
     })
 
     try {

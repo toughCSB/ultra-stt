@@ -89,11 +89,9 @@
     "stt_failed": "音声認識に失敗しました。{{details}}",
     "stt_no_speech_detected": "音声が検出されませんでした。もう一度お試しください。",
     "output_fallback_clipboard": "テキスト出力に失敗しました。代わりに結果をクリップボードにコピーしました。{{details}}",
-    "output_wayland_unsupported": "現在のWaylandセッションでは直接入力できません。結果をクリップボードにコピーしました。",
     "accessibility_required": "アクセシビリティ権限がありません。結果をクリップボードにコピーしました。",
     "output_streaming_partial": "ストリーミング挿入が途中で停止しました。挿入済みのテキストは保持されました。{{details}}",
-    "llm_failed": "AIによる整形に失敗しました。代わりに元のテキストを出力しました。{{details}}",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "llm_failed": "AIによる整形に失敗しました。代わりに元のテキストを出力しました。{{details}}"
   },
   "home": {
     "loadedRecordings": "読み込んだ記録 {{count}} 件",
@@ -240,15 +238,13 @@
       "stt_failed": "STT 失敗",
       "stt_no_speech_detected": "音声なし",
       "output_fallback_clipboard": "コピー済み",
-      "output_wayland_unsupported": "コピー済み",
       "llm_failed": "AI 失敗",
       "accessibility_required": "権限が必要",
       "stt_not_configured": "STT 設定",
       "stt_connection_failed": "STT 接続失敗",
       "audio_failed": "マイク失敗",
       "output_failed": "出力失敗",
-      "unknown": "エラー",
-      "output_wayland_clipboard_copy_only": "Copied"
+      "unknown": "エラー"
     }
   },
   "settings": {
@@ -477,11 +473,9 @@
     "unsavedChanges": "未保存の変更があります",
     "autoDetect": "自動検出",
     "llmModelPlaceholder": "例: gpt-4o-mini",
-    "waylandHotkeyLimited": "Global hotkeys are limited on Wayland. Use the tray or app button if this shortcut does not respond.",
     "hotkeyRegistrationFailed": "Shortcut could not be registered in this session.",
     "hotkeyConflict": "Dictation and Ask shortcuts cannot be the same.",
     "hotkeyInvalid": "One shortcut is invalid. Record a new key combination.",
-    "waylandClipboardCopyOnly": "On Wayland, clipboard mode copies text only. Paste manually to avoid system permission prompts.",
     "diagnostics": "Diagnostics",
     "healthReady": "Ready",
     "healthChecking": "Checking",

@@ -127,12 +127,12 @@ pub fn remove_cloud_session_token<V: CredentialSecretRemover>(vault: &V) -> Resu
     vault.remove_secret(CLOUD_SESSION_NAMESPACE, CLOUD_SESSION_PROVIDER)
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn system_entry(account: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE_NAME, account).context("open system credential vault")
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn write_system_secret(account: &str, secret: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     if is_macos_direct_openai_account(account) {
@@ -145,14 +145,7 @@ fn write_system_secret(account: &str, secret: &str) -> Result<()> {
     })
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn write_system_secret(_account: &str, _secret: &str) -> Result<()> {
-    Err(anyhow!(
-        "system credential vault is not supported on this platform"
-    ))
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn read_system_secret(account: &str) -> Result<Option<String>> {
     #[cfg(target_os = "macos")]
     if is_macos_direct_openai_account(account) {
@@ -165,14 +158,7 @@ fn read_system_secret(account: &str) -> Result<Option<String>> {
     })
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn read_system_secret(_account: &str) -> Result<Option<String>> {
-    Err(anyhow!(
-        "system credential vault is not supported on this platform"
-    ))
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn delete_system_secret(account: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     if is_macos_direct_openai_account(account) {
@@ -182,13 +168,6 @@ fn delete_system_secret(account: &str) -> Result<()> {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(anyhow!("delete system credential vault {account}: {error}")),
     })
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn delete_system_secret(_account: &str) -> Result<()> {
-    Err(anyhow!(
-        "system credential vault is not supported on this platform"
-    ))
 }
 
 #[cfg(target_os = "macos")]

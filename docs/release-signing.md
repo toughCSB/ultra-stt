@@ -33,13 +33,6 @@ Cross-repository publishing:
 
 - `RELEASE_TOKEN`
 
-Linux:
-
-- `LINUX_GPG_PRIVATE_KEY`: base64-encoded ASCII-armored private GPG key
-- `LINUX_GPG_KEY_ID`: GPG key ID or fingerprint
-- `LINUX_GPG_PASSPHRASE`: GPG key passphrase
-- `LINUX_EXPECTED_GPG_FINGERPRINT`: full primary-key fingerprint trusted by the final release gate
-
 Windows PFX fallback:
 
 - `WINDOWS_CERTIFICATE`: base64-encoded PFX code signing certificate
@@ -50,7 +43,7 @@ These PFX secrets are retained only for historical reference. The current
 production release workflow has no PFX path.
 
 Windows installers are published only through the dedicated `Release Windows`
-workflow. The general `Release macOS and Linux` workflow has no Windows path.
+workflow. The `Release macOS` workflow has no Windows path.
 `signing_mode: signpath` requires the production signer and remains the
 recommended default. `signing_mode: unsigned` is an explicit release-operator
 exception: the workflow requires both installers to be completely unsigned and
@@ -84,8 +77,7 @@ publish those installers to a production GitHub Release. Publishing requires a
 production SignPath policy, an Authenticode result of `Valid`, and an exact
 match with `WINDOWS_EXPECTED_SIGNER_THUMBPRINT`.
 
-For a complete release, dispatch `Release macOS and Linux` separately for
-`macos` and `linux`, then dispatch `Release Windows` with the approved
+For a complete release, dispatch `Release macOS`, then dispatch `Release Windows` with the approved
 `signing_mode` and `publish_release` set to `true`. Run `Staple macOS Release Assets` if Apple
 notarization completes asynchronously. Finally, run `Finalize Release`; it
 promotes the prerelease only after all platform signatures, the exact asset
@@ -119,23 +111,3 @@ If you receive a `.pfx`, encode it before saving it as a GitHub secret:
 ```
 
 Save the content of `windows-certificate-base64.txt` as `WINDOWS_CERTIFICATE`.
-
-## Linux GPG Notes
-
-Generate a release-only GPG key, export it, and base64 encode it:
-
-```bash
-gpg --full-gen-key
-gpg --armor --export-secret-keys "OpenTypeless Release" > opentypeless-linux-private.asc
-openssl base64 -A -in opentypeless-linux-private.asc -out opentypeless-linux-private.asc.base64
-gpg --list-secret-keys --keyid-format LONG
-```
-
-Save `opentypeless-linux-private.asc.base64` as `LINUX_GPG_PRIVATE_KEY`, the
-fingerprint/key ID as `LINUX_GPG_KEY_ID`, and the passphrase as
-`LINUX_GPG_PASSPHRASE`.
-
-The workflow embeds an AppImage signature, signs RPM bundles through Tauri,
-creates detached `.asc` signatures for Linux artifacts, and uploads
-architecture-specific checksum manifests such as `SHA256SUMS-linux-x86_64.txt`
-and `SHA256SUMS-linux-aarch64.txt`.

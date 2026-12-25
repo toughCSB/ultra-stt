@@ -11,7 +11,6 @@ import {
   getDictionary,
   getCorrectionRules,
   checkAccessibilityPermission,
-  getPlatformCapabilities,
   getHotkeyRegistrationError,
 } from './lib/tauri'
 import { Capsule } from './components/Capsule'
@@ -90,7 +89,6 @@ function MainApp() {
   const setDictionary = useAppStore((s) => s.setDictionary)
   const setCorrectionRules = useAppStore((s) => s.setCorrectionRules)
   const setAccessibilityTrusted = useAppStore((s) => s.setAccessibilityTrusted)
-  const setPlatformCapabilities = useAppStore((s) => s.setPlatformCapabilities)
   const setHotkeyRegistrationError = useAppStore((s) => s.setHotkeyRegistrationError)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState(false)
@@ -101,27 +99,19 @@ function MainApp() {
       setOnboardingCompleted(done)
       if (done) {
         try {
-          const [
-            config,
-            history,
-            dictionary,
-            correctionRules,
-            platformCapabilities,
-            hotkeyRegistrationError,
-          ] = await Promise.all([
-            getConfig(),
-            getHistory(200, 0),
-            getDictionary(),
-            getCorrectionRules(),
-            getPlatformCapabilities(),
-            getHotkeyRegistrationError(),
-          ])
+          const [config, history, dictionary, correctionRules, hotkeyRegistrationError] =
+            await Promise.all([
+              getConfig(),
+              getHistory(200, 0),
+              getDictionary(),
+              getCorrectionRules(),
+              getHotkeyRegistrationError(),
+            ])
           setConfig(config)
           setSavedConfig(config)
           setHistory(history)
           setDictionary(dictionary)
           setCorrectionRules(correctionRules)
-          setPlatformCapabilities(platformCapabilities)
           setHotkeyRegistrationError(hotkeyRegistrationError)
           // Check macOS Accessibility permission
           if (navigator.platform.toUpperCase().indexOf('MAC') >= 0) {
@@ -164,7 +154,6 @@ function MainApp() {
     setDictionary,
     setCorrectionRules,
     setAccessibilityTrusted,
-    setPlatformCapabilities,
     setHotkeyRegistrationError,
   ])
 

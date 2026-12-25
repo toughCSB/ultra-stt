@@ -442,7 +442,6 @@ fn platform_display_name() -> &'static str {
     match std::env::consts::OS {
         "macos" => "macOS",
         "windows" => "Windows",
-        "linux" => "Linux",
         _ => "Desktop",
     }
 }

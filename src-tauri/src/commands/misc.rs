@@ -112,13 +112,11 @@ pub struct HotkeyRoleStatus {
 #[serde(rename_all = "camelCase")]
 pub struct HotkeyCapability {
     pub platform: String,
-    pub session_type: String,
     pub supports_global_hotkey: bool,
     pub supports_hold_mode: bool,
     pub supports_released_edge: bool,
     pub supports_side_specific_modifiers: bool,
     pub requires_accessibility_permission: bool,
-    pub status_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -305,21 +303,17 @@ fn hotkey_status_for(
     config: &storage::AppConfig,
     registration_error: Option<String>,
 ) -> HotkeyStatus {
-    hotkey_status_for_with_capability(config, registration_error, platform::capabilities())
+    hotkey_status_for_os(config, registration_error, platform::current_os())
 }
 
-fn hotkey_capability_for(caps: &platform::PlatformCapabilities) -> HotkeyCapability {
-    let is_linux_wayland = caps.os == "linux" && caps.session_type == "wayland";
-    let supports_native_single_key = matches!(caps.os.as_str(), "macos" | "windows");
+fn hotkey_capability_for(os: &str) -> HotkeyCapability {
     HotkeyCapability {
-        platform: caps.os.clone(),
-        session_type: caps.session_type.clone(),
-        supports_global_hotkey: !is_linux_wayland,
-        supports_hold_mode: !is_linux_wayland,
-        supports_released_edge: !is_linux_wayland || supports_native_single_key,
-        supports_side_specific_modifiers: supports_native_single_key,
-        requires_accessibility_permission: caps.os == "macos",
-        status_hint: is_linux_wayland.then(|| "linuxWaylandLimited".to_string()),
+        platform: os.to_string(),
+        supports_global_hotkey: true,
+        supports_hold_mode: true,
+        supports_released_edge: true,
+        supports_side_specific_modifiers: matches!(os, "macos" | "windows"),
+        requires_accessibility_permission: os == "macos",
     }
 }
 
@@ -435,27 +429,22 @@ fn hotkey_role_status(
         );
     }
 
-    status(
-        adapter,
-        "installed",
-        context.capability.status_hint.clone(),
-        None,
-    )
+    status(adapter, "installed", None, None)
 }
 
 #[cfg(test)]
-fn hotkey_status_for_with_capability(
+fn hotkey_status_for_os(
     config: &storage::AppConfig,
     registration_error: Option<String>,
-    caps: platform::PlatformCapabilities,
+    os: &str,
 ) -> HotkeyStatus {
-    hotkey_status_for_with_capability_and_supervisor(config, registration_error, caps, None)
+    hotkey_status_for_os_and_supervisor(config, registration_error, os, None)
 }
 
-fn hotkey_status_for_with_capability_and_supervisor(
+fn hotkey_status_for_os_and_supervisor(
     config: &storage::AppConfig,
     registration_error: Option<String>,
-    caps: platform::PlatformCapabilities,
+    os: &str,
     supervisor: Option<HotkeySupervisorSnapshot>,
 ) -> HotkeyStatus {
     let hotkeys = effective_hotkey_config(config);
@@ -468,9 +457,9 @@ fn hotkey_status_for_with_capability_and_supervisor(
         .as_ref()
         .and_then(storage::ShortcutBinding::to_hotkey_string)
         .unwrap_or_else(|| config.ask_hotkey.clone());
-    let validation_result = crate::hotkey::validate_hotkey_config_for_platform(&hotkeys, &caps.os);
+    let validation_result = crate::hotkey::validate_hotkey_config_for_platform(&hotkeys, os);
     let validation_error = validation_result.as_ref().err();
-    let capability = hotkey_capability_for(&caps);
+    let capability = hotkey_capability_for(os);
     let supervisor_error = supervisor
         .as_ref()
         .and_then(|state| state.last_error.clone());
@@ -576,13 +565,13 @@ fn hotkey_status_for_with_capability_and_supervisor(
     HotkeyStatus {
         dictation: HotkeyBindingStatus {
             value: dictation_value,
-            valid: crate::hotkey::binding_is_valid_for_platform(&hotkeys.dictation, &caps.os),
+            valid: crate::hotkey::binding_is_valid_for_platform(&hotkeys.dictation, os),
         },
         ask: HotkeyBindingStatus {
             value: ask_value,
             valid: hotkeys.ask.is_none()
                 || hotkeys.ask.as_ref().is_some_and(|binding| {
-                    crate::hotkey::binding_is_valid_for_platform(binding, &caps.os)
+                    crate::hotkey::binding_is_valid_for_platform(binding, os)
                 }),
         },
         conflict: validation_result
@@ -622,11 +611,11 @@ fn microphone_diagnostic_row(probe: ProbeResult, checked_at: &str) -> Diagnostic
 
 fn accessibility_diagnostic_row(
     config: &storage::AppConfig,
-    caps: &platform::PlatformCapabilities,
+    os: &str,
     trusted: bool,
     checked_at: &str,
 ) -> DiagnosticRow {
-    if !config_requires_accessibility_permission(config, caps) {
+    if !config_requires_accessibility_permission(config, os) {
         return diagnostic_row(
             "accessibility",
             DiagnosticStatus::NotApplicable,
@@ -655,11 +644,8 @@ fn accessibility_diagnostic_row(
     }
 }
 
-fn config_requires_accessibility_permission(
-    config: &storage::AppConfig,
-    caps: &platform::PlatformCapabilities,
-) -> bool {
-    if caps.os != "macos" {
+fn config_requires_accessibility_permission(config: &storage::AppConfig, os: &str) -> bool {
+    if os != "macos" {
         return false;
     }
 
@@ -677,11 +663,7 @@ fn config_uses_macos_native_hotkey(config: &storage::AppConfig) -> bool {
         .unwrap_or(false)
 }
 
-fn hotkey_diagnostic_row(
-    status: HotkeyStatus,
-    caps: &platform::PlatformCapabilities,
-    checked_at: &str,
-) -> DiagnosticRow {
+fn hotkey_diagnostic_row(status: HotkeyStatus, checked_at: &str) -> DiagnosticRow {
     if status.roles.iter().any(|role| role.state == "starting") {
         return diagnostic_row(
             "hotkey",
@@ -722,16 +704,6 @@ fn hotkey_diagnostic_row(
         );
     }
 
-    if !caps.global_hotkey_reliable {
-        return diagnostic_row(
-            "hotkey",
-            DiagnosticStatus::Warning,
-            "Global hotkeys may be limited in this desktop session",
-            None,
-            checked_at,
-        );
-    }
-
     diagnostic_row(
         "hotkey",
         DiagnosticStatus::Ok,
@@ -748,50 +720,17 @@ fn clipboard_diagnostic_row(probe: ProbeResult, checked_at: &str) -> DiagnosticR
         (DiagnosticStatus::Error, Some("retryDiagnostics"))
     };
     let message = if probe.ok {
-        let scope = match crate::output::clipboard::clipboard_restore_scope() {
-            crate::output::clipboard::ClipboardRestoreScope::TextOnly => "text-only restore",
-            crate::output::clipboard::ClipboardRestoreScope::BoundedMultiFormat => {
-                "bounded multi-format restore when all formats are supported"
-            }
-        };
-        format!("{} ({scope})", probe.message)
+        format!(
+            "{} (bounded multi-format restore when all formats are supported)",
+            probe.message
+        )
     } else {
         probe.message
     };
     diagnostic_row("clipboard", status, message, action, checked_at)
 }
 
-fn insertion_diagnostic_row(
-    config: &storage::AppConfig,
-    caps: &platform::PlatformCapabilities,
-    checked_at: &str,
-) -> DiagnosticRow {
-    let uses_clipboard_paste = config.insertion_strategy == "clipboardPaste"
-        || (config.insertion_strategy == "auto" && config.output_mode == "clipboard");
-    let uses_keyboard = config.insertion_strategy == "keyboard"
-        || config.insertion_strategy == "windowsSendInput"
-        || (config.insertion_strategy == "auto" && config.output_mode == "keyboard");
-
-    if uses_clipboard_paste && !caps.clipboard_auto_paste_reliable {
-        return diagnostic_row(
-            "insertion",
-            DiagnosticStatus::Warning,
-            "Clipboard paste automation may fall back to copy-only",
-            None,
-            checked_at,
-        );
-    }
-
-    if uses_keyboard && !caps.keyboard_output_reliable {
-        return diagnostic_row(
-            "insertion",
-            DiagnosticStatus::Warning,
-            "Keyboard output may be limited in this desktop session",
-            None,
-            checked_at,
-        );
-    }
-
+fn insertion_diagnostic_row(checked_at: &str) -> DiagnosticRow {
     diagnostic_row(
         "insertion",
         DiagnosticStatus::Ok,
@@ -801,32 +740,13 @@ fn insertion_diagnostic_row(
     )
 }
 
-fn platform_diagnostic_row(
-    caps: &platform::PlatformCapabilities,
-    checked_at: &str,
-) -> DiagnosticRow {
-    if caps.os == "linux" && caps.session_type == "wayland" {
-        return diagnostic_row(
-            "platform",
-            DiagnosticStatus::Warning,
-            "Linux Wayland can restrict global shortcuts and input automation",
-            None,
-            checked_at,
-        );
-    }
-
-    diagnostic_row(
-        "platform",
-        DiagnosticStatus::Ok,
-        format!("{} / {}", caps.os, caps.session_type),
-        None,
-        checked_at,
-    )
+fn platform_diagnostic_row(os: &str, checked_at: &str) -> DiagnosticRow {
+    diagnostic_row("platform", DiagnosticStatus::Ok, os, None, checked_at)
 }
 
 fn build_system_diagnostics_report(
     config: &storage::AppConfig,
-    caps: platform::PlatformCapabilities,
+    os: &str,
     hotkey_status: HotkeyStatus,
     accessibility_trusted: bool,
     microphone_probe: ProbeResult,
@@ -835,11 +755,11 @@ fn build_system_diagnostics_report(
 ) -> SystemDiagnosticsReport {
     let rows = vec![
         microphone_diagnostic_row(microphone_probe, checked_at),
-        accessibility_diagnostic_row(config, &caps, accessibility_trusted, checked_at),
-        hotkey_diagnostic_row(hotkey_status, &caps, checked_at),
+        accessibility_diagnostic_row(config, os, accessibility_trusted, checked_at),
+        hotkey_diagnostic_row(hotkey_status, checked_at),
         clipboard_diagnostic_row(clipboard_probe, checked_at),
-        insertion_diagnostic_row(config, &caps, checked_at),
-        platform_diagnostic_row(&caps, checked_at),
+        insertion_diagnostic_row(checked_at),
+        platform_diagnostic_row(os, checked_at),
     ];
 
     SystemDiagnosticsReport {
@@ -889,39 +809,6 @@ fn probe_clipboard_write_restore() -> ProbeResult {
             ProbeResult::err("Clipboard is unavailable")
         }
     }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        let mut clipboard = match arboard::Clipboard::new() {
-            Ok(clipboard) => clipboard,
-            Err(error) => return ProbeResult::err(format!("Clipboard is unavailable: {error}")),
-        };
-
-        let Ok(original_text) = clipboard.get_text() else {
-            return ProbeResult::ok("Clipboard is available");
-        };
-
-        let sentinel = format!(
-            "opentypeless-diagnostic-{}",
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        );
-        if let Err(error) = clipboard.set_text(sentinel.clone()) {
-            return ProbeResult::err(format!("Clipboard write failed: {error}"));
-        }
-
-        let read_back = clipboard.get_text().unwrap_or_default();
-        let restore_result = clipboard.set_text(original_text);
-
-        if let Err(error) = restore_result {
-            return ProbeResult::err(format!("Clipboard restore failed: {error}"));
-        }
-
-        if read_back == sentinel {
-            ProbeResult::ok("Clipboard write and text restore succeeded")
-        } else {
-            ProbeResult::err("Clipboard write verification failed")
-        }
-    }
 }
 
 fn current_diagnostics_timestamp() -> String {
@@ -945,11 +832,6 @@ pub fn request_accessibility_permission() -> bool {
 }
 
 #[tauri::command]
-pub fn get_platform_capabilities() -> platform::PlatformCapabilities {
-    platform::capabilities()
-}
-
-#[tauri::command]
 pub fn get_hotkey_registration_error(
     state: tauri::State<'_, HotkeyRegistrationError>,
 ) -> Option<String> {
@@ -968,10 +850,10 @@ pub async fn get_hotkey_status(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    Ok(hotkey_status_for_with_capability_and_supervisor(
+    Ok(hotkey_status_for_os_and_supervisor(
         &config,
         registration_error,
-        platform::capabilities(),
+        platform::current_os(),
         Some(hotkey_supervisor.snapshot()),
     ))
 }
@@ -988,11 +870,11 @@ pub async fn get_system_diagnostics(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let caps = platform::capabilities();
-    let hotkey_status = hotkey_status_for_with_capability_and_supervisor(
+    let os = platform::current_os();
+    let hotkey_status = hotkey_status_for_os_and_supervisor(
         &config,
         registration_error,
-        caps.clone(),
+        os,
         Some(hotkey_supervisor.snapshot()),
     );
     let accessibility_trusted = pipeline::is_accessibility_trusted();
@@ -1000,7 +882,7 @@ pub async fn get_system_diagnostics(
 
     Ok(build_system_diagnostics_report(
         &config,
-        caps,
+        os,
         hotkey_status,
         accessibility_trusted,
         probe_microphone_input(),
@@ -1221,15 +1103,9 @@ mod tests {
             hotkeys: storage::HotkeyConfig::from_legacy("Ctrl+/", "Ctrl+.", "hold"),
             ..storage::AppConfig::default()
         };
-        let caps = platform::PlatformCapabilities {
-            os: "linux".to_string(),
-            session_type: "x11".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "windows";
 
-        let status = hotkey_status_for_with_capability(&config, None, caps);
+        let status = hotkey_status_for_os(&config, None, os);
 
         assert!(status.capability.supports_global_hotkey);
         assert!(status.capability.supports_hold_mode);
@@ -1249,23 +1125,11 @@ mod tests {
 
     #[test]
     fn hotkey_status_capability_reports_native_support_on_macos_and_windows() {
-        let macos = platform::PlatformCapabilities {
-            os: "macos".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
-        let windows = platform::PlatformCapabilities {
-            os: "windows".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let macos = "macos";
+        let windows = "windows";
 
-        let macos_capability = hotkey_capability_for(&macos);
-        let windows_capability = hotkey_capability_for(&windows);
+        let macos_capability = hotkey_capability_for(macos);
+        let windows_capability = hotkey_capability_for(windows);
 
         assert!(macos_capability.supports_side_specific_modifiers);
         assert!(macos_capability.requires_accessibility_permission);
@@ -1286,15 +1150,9 @@ mod tests {
         config.hotkeys.open_app = storage::ShortcutBinding::from_hotkey("Ctrl+Shift+O");
         config.hotkey = config.hotkeys.dictation.to_hotkey_string().unwrap();
         config.ask_hotkey = "Ctrl+.".to_string();
-        let caps = platform::PlatformCapabilities {
-            os: "linux".to_string(),
-            session_type: "x11".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "windows";
 
-        let status = hotkey_status_for_with_capability(&config, None, caps);
+        let status = hotkey_status_for_os(&config, None, os);
         let roles: Vec<&str> = status.roles.iter().map(|role| role.role.as_str()).collect();
 
         assert_eq!(
@@ -1324,15 +1182,9 @@ mod tests {
         config.hotkey = "Ctrl+/".to_string();
         config.ask_hotkey = "Ctrl+.".to_string();
         config.hotkey_mode = "hold".to_string();
-        let caps = platform::PlatformCapabilities {
-            os: "linux".to_string(),
-            session_type: "x11".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "windows";
 
-        let status = hotkey_status_for_with_capability(&config, None, caps);
+        let status = hotkey_status_for_os(&config, None, os);
         let dictation: Vec<&HotkeyRoleStatus> = status
             .roles
             .iter()
@@ -1358,15 +1210,9 @@ mod tests {
             hotkeys: storage::HotkeyConfig::from_legacy("RightAlt", "Ctrl+.", "toggle"),
             ..storage::AppConfig::default()
         };
-        let caps = platform::PlatformCapabilities {
-            os: "windows".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "windows";
 
-        let status = hotkey_status_for_with_capability(&config, None, caps);
+        let status = hotkey_status_for_os(&config, None, os);
         assert!(status.dictation.valid);
         assert_eq!(status.roles[0].role, "dictation");
         assert_eq!(status.roles[0].adapter, "nativeHook");
@@ -1396,19 +1242,9 @@ mod tests {
             ask_hotkey: "Ctrl+.".to_string(),
             ..storage::AppConfig::default()
         };
-        let caps = platform::PlatformCapabilities {
-            os: "linux".to_string(),
-            session_type: "x11".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "windows";
 
-        let status = hotkey_status_for_with_capability(
-            &config,
-            Some("already registered".to_string()),
-            caps,
-        );
+        let status = hotkey_status_for_os(&config, Some("already registered".to_string()), os);
 
         assert_eq!(status.roles[0].state, "failed");
         assert_eq!(
@@ -1432,18 +1268,12 @@ mod tests {
         let generation = supervisor.snapshot().generation;
         supervisor.record_registration_failure(generation, "already registered".to_string());
         supervisor.begin_registration_attempt();
-        let caps = platform::PlatformCapabilities {
-            os: "macos".to_string(),
-            session_type: "unknown".to_string(),
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-            global_hotkey_reliable: true,
-        };
+        let os = "macos";
 
-        let status = hotkey_status_for_with_capability_and_supervisor(
+        let status = hotkey_status_for_os_and_supervisor(
             &config,
             Some("already registered".to_string()),
-            caps,
+            os,
             Some(supervisor.snapshot()),
         );
 
@@ -1466,21 +1296,11 @@ mod tests {
             ..storage::AppConfig::default()
         };
         let supervisor = HotkeySupervisor::default();
-        let caps = platform::PlatformCapabilities {
-            os: "macos".to_string(),
-            session_type: "unknown".to_string(),
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-            global_hotkey_reliable: true,
-        };
-        let status = hotkey_status_for_with_capability_and_supervisor(
-            &config,
-            None,
-            caps.clone(),
-            Some(supervisor.snapshot()),
-        );
+        let os = "macos";
+        let status =
+            hotkey_status_for_os_and_supervisor(&config, None, os, Some(supervisor.snapshot()));
 
-        let row = hotkey_diagnostic_row(status, &caps, "2026-07-06T00:00:00");
+        let row = hotkey_diagnostic_row(status, "2026-07-06T00:00:00");
 
         assert_eq!(row.status, DiagnosticStatus::Checking);
         assert_eq!(row.action, None);
@@ -1495,16 +1315,10 @@ mod tests {
             hotkeys: storage::HotkeyConfig::from_legacy("RightAlt", "Ctrl+.", "toggle"),
             ..storage::AppConfig::default()
         };
-        let caps = platform::PlatformCapabilities {
-            os: "windows".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
-        let status = hotkey_status_for_with_capability(&config, None, caps.clone());
+        let os = "windows";
+        let status = hotkey_status_for_os(&config, None, os);
 
-        let row = hotkey_diagnostic_row(status, &caps, "2026-07-06T00:00:00");
+        let row = hotkey_diagnostic_row(status, "2026-07-06T00:00:00");
 
         assert_eq!(row.status, DiagnosticStatus::Ok);
         assert_eq!(row.action, None);
@@ -1512,13 +1326,7 @@ mod tests {
 
     #[test]
     fn diagnostics_rows_cover_core_runtime_health_does_not_treat_native_hook_disabled_as_pending() {
-        let caps = platform::PlatformCapabilities {
-            os: "windows".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "windows";
         let status = HotkeyStatus {
             dictation: HotkeyBindingStatus {
                 value: "RightAlt".to_string(),
@@ -1542,10 +1350,10 @@ mod tests {
                 message: None,
                 last_error: None,
             }],
-            capability: hotkey_capability_for(&caps),
+            capability: hotkey_capability_for(os),
         };
 
-        let row = hotkey_diagnostic_row(status, &caps, "2026-07-06T00:00:00");
+        let row = hotkey_diagnostic_row(status, "2026-07-06T00:00:00");
 
         assert_eq!(row.status, DiagnosticStatus::Ok);
         assert_ne!(
@@ -1565,29 +1373,14 @@ mod tests {
         config.ask_hotkey = String::new();
         config.hotkeys.translate = None;
         config.hotkeys.translate_bindings.clear();
-        let caps = platform::PlatformCapabilities {
-            os: "linux".to_string(),
-            session_type: "wayland".to_string(),
-            global_hotkey_reliable: false,
-            keyboard_output_reliable: false,
-            clipboard_auto_paste_reliable: false,
-        };
+        let os = "windows";
 
-        let status = hotkey_status_for_with_capability(&config, None, caps);
+        let status = hotkey_status_for_os(&config, None, os);
 
-        assert!(!status.capability.supports_global_hotkey);
-        assert!(!status.capability.supports_released_edge);
-        assert_eq!(
-            status.capability.status_hint.as_deref(),
-            Some("linuxWaylandLimited")
-        );
         assert!(status.ask.valid);
         assert_eq!(status.roles[0].role, "dictation");
         assert_eq!(status.roles[0].state, "installed");
-        assert_eq!(
-            status.roles[0].message.as_deref(),
-            Some("linuxWaylandLimited")
-        );
+        assert_eq!(status.roles[0].message, None);
         assert_eq!(status.roles[1].role, "ask");
         assert_eq!(status.roles[1].adapter, "unavailable");
         assert_eq!(status.roles[1].state, "disabled");
@@ -1600,18 +1393,12 @@ mod tests {
             output_mode: "clipboard".to_string(),
             ..storage::AppConfig::default()
         };
-        let caps = platform::PlatformCapabilities {
-            os: "linux".to_string(),
-            session_type: "wayland".to_string(),
-            global_hotkey_reliable: false,
-            keyboard_output_reliable: false,
-            clipboard_auto_paste_reliable: false,
-        };
+        let os = "windows";
         let hotkey_status = hotkey_status_for(&config, Some("already registered".to_string()));
 
         let report = build_system_diagnostics_report(
             &config,
-            caps,
+            os,
             hotkey_status,
             false,
             ProbeResult::ok("Built-in microphone"),
@@ -1634,24 +1421,18 @@ mod tests {
         assert_eq!(report.rows[0].status, DiagnosticStatus::Ok);
         assert_eq!(report.rows[1].status, DiagnosticStatus::NotApplicable);
         assert_eq!(report.rows[2].status, DiagnosticStatus::Error);
-        assert_eq!(report.rows[4].status, DiagnosticStatus::Warning);
+        assert_eq!(report.rows[4].status, DiagnosticStatus::Ok);
     }
 
     #[test]
     fn diagnostics_marks_macos_accessibility_as_error_when_missing() {
         let config = storage::AppConfig::default();
-        let caps = platform::PlatformCapabilities {
-            os: "macos".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
+        let os = "macos";
         let hotkey_status = hotkey_status_for(&config, None);
 
         let report = build_system_diagnostics_report(
             &config,
-            caps,
+            os,
             hotkey_status,
             false,
             ProbeResult::ok("Built-in microphone"),
@@ -1682,18 +1463,12 @@ mod tests {
             ..storage::AppConfig::default()
         };
         config.hotkeys = storage::HotkeyConfig::from_legacy("Fn", "Command+.", "toggle");
-        let caps = platform::PlatformCapabilities {
-            os: "macos".to_string(),
-            session_type: "unknown".to_string(),
-            global_hotkey_reliable: true,
-            keyboard_output_reliable: true,
-            clipboard_auto_paste_reliable: true,
-        };
-        let hotkey_status = hotkey_status_for_with_capability(&config, None, caps.clone());
+        let os = "macos";
+        let hotkey_status = hotkey_status_for_os(&config, None, os);
 
         let report = build_system_diagnostics_report(
             &config,
-            caps,
+            os,
             hotkey_status,
             false,
             ProbeResult::ok("Built-in microphone"),
@@ -1714,7 +1489,7 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_diagnostics_disclose_platform_restore_scope() {
+    fn clipboard_diagnostics_disclose_restore_scope() {
         let row = clipboard_diagnostic_row(
             ProbeResult::ok(
                 "Clipboard is available (read-only check; paste and restore not tested)",
@@ -1723,12 +1498,7 @@ mod tests {
         );
 
         assert_eq!(row.status, DiagnosticStatus::Ok);
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        {
-            assert!(row.message.contains("read-only check"));
-            assert!(row.message.contains("bounded multi-format restore"));
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        assert!(row.message.contains("text-only"));
+        assert!(row.message.contains("read-only check"));
+        assert!(row.message.contains("bounded multi-format restore"));
     }
 }

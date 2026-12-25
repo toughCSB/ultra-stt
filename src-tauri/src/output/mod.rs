@@ -52,10 +52,6 @@ impl InsertionStrategy {
             Self::ClipboardPaste | Self::ClipboardCopyOnly => None,
         }
     }
-
-    pub fn needs_keyboard_access(self) -> bool {
-        matches!(self, Self::Auto | Self::Keyboard | Self::WindowsSendInput)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -187,18 +183,6 @@ pub fn create_output_with_clipboard_options(
     }
 }
 
-fn clipboard_warning_for_platform() -> Option<UserError> {
-    if crate::platform::is_wayland_session() {
-        Some(UserError {
-            code: "output_wayland_clipboard_copy_only".to_string(),
-            details: None,
-            retry_count: 0,
-        })
-    } else {
-        None
-    }
-}
-
 /// Try keyboard output first. On failure, fall back to clipboard.
 /// Returns Ok(Some(UserError)) if fell back to clipboard (warning for frontend).
 /// Returns Ok(None) if primary output succeeded.
@@ -254,7 +238,6 @@ pub async fn output_with_strategy(
         &windows_sendinput,
         &clipboard_paste,
         clipboard_copy.as_ref(),
-        clipboard_warning_for_platform(),
     )
     .await
 }
@@ -292,22 +275,12 @@ async fn output_with_fallback_using(
     mode: OutputMode,
     keyboard: &dyn TextOutput,
     clipboard: &dyn TextOutput,
-    clipboard_warning: Option<UserError>,
 ) -> Result<OutputOutcome, String> {
     let strategy = match mode {
         OutputMode::Keyboard => InsertionStrategy::Auto,
         OutputMode::Clipboard => InsertionStrategy::ClipboardPaste,
     };
-    output_with_strategy_using(
-        text,
-        strategy,
-        keyboard,
-        keyboard,
-        clipboard,
-        clipboard,
-        clipboard_warning,
-    )
-    .await
+    output_with_strategy_using(text, strategy, keyboard, keyboard, clipboard, clipboard).await
 }
 
 async fn output_with_strategy_using(
@@ -317,7 +290,6 @@ async fn output_with_strategy_using(
     windows_sendinput: &dyn TextOutput,
     clipboard_paste: &dyn TextOutput,
     clipboard_copy: &dyn TextOutput,
-    clipboard_warning: Option<UserError>,
 ) -> Result<OutputOutcome, String> {
     if strategy == InsertionStrategy::ClipboardCopyOnly {
         return clipboard_copy
@@ -381,11 +353,11 @@ async fn output_with_strategy_using(
                 );
                 match clipboard_paste.type_text(text).await {
                     Ok(insert_result) => {
-                        let warning = clipboard_warning.or(Some(UserError {
+                        let warning = Some(UserError {
                             code: "output_fallback_clipboard".to_string(),
                             details: Some(sendinput_err.to_string()),
                             retry_count: 0,
-                        }));
+                        });
                         Ok(OutputOutcome {
                             insert_result: insert_result_with_optional_warning(
                                 insert_result,
@@ -409,13 +381,12 @@ async fn output_with_strategy_using(
             .await
             .map_err(|e| e.to_string())
             .map(|insert_result| {
-                let warning = clipboard_warning.or_else(|| {
+                let warning =
                     (insert_result.status == InsertStatus::CopiedFallback).then(|| UserError {
                         code: "output_fallback_clipboard".to_string(),
                         details: insert_result.message.clone(),
                         retry_count: 0,
-                    })
-                });
+                    });
                 OutputOutcome {
                     insert_result: insert_result_with_optional_warning(
                         insert_result,
@@ -439,11 +410,11 @@ async fn output_with_strategy_using(
             );
             match clipboard_paste.type_text(text).await {
                 Ok(insert_result) => {
-                    let warning = clipboard_warning.or(Some(UserError {
+                    let warning = Some(UserError {
                         code: "output_fallback_clipboard".to_string(),
                         details: Some(kb_err.to_string()),
                         retry_count: 0,
-                    }));
+                    });
                     Ok(OutputOutcome {
                         insert_result: insert_result_with_optional_warning(
                             insert_result,
@@ -543,7 +514,7 @@ mod tests {
         let clipboard = FakeOutput::err(OutputMode::Clipboard, "clipboard should not be used");
 
         let outcome =
-            output_with_fallback_using("hello", OutputMode::Keyboard, &keyboard, &clipboard, None)
+            output_with_fallback_using("hello", OutputMode::Keyboard, &keyboard, &clipboard)
                 .await
                 .unwrap();
 
@@ -564,7 +535,7 @@ mod tests {
         );
         let clipboard = FakeOutput::err(OutputMode::Clipboard, "must not replay");
         let result =
-            output_with_fallback_using("hello", OutputMode::Keyboard, &keyboard, &clipboard, None)
+            output_with_fallback_using("hello", OutputMode::Keyboard, &keyboard, &clipboard)
                 .await
                 .unwrap()
                 .insert_result;
@@ -592,7 +563,7 @@ mod tests {
         );
 
         let outcome =
-            output_with_fallback_using("text", OutputMode::Keyboard, &keyboard, &clipboard, None)
+            output_with_fallback_using("text", OutputMode::Keyboard, &keyboard, &clipboard)
                 .await
                 .unwrap();
 
@@ -633,7 +604,7 @@ mod tests {
         let clipboard = FakeOutput::ok(OutputMode::Clipboard, copied_result);
 
         let outcome =
-            output_with_fallback_using("text", OutputMode::Clipboard, &keyboard, &clipboard, None)
+            output_with_fallback_using("text", OutputMode::Clipboard, &keyboard, &clipboard)
                 .await
                 .unwrap();
 
@@ -682,7 +653,6 @@ mod tests {
             &windows_sendinput,
             &clipboard_paste,
             &clipboard_copy,
-            None,
         )
         .await
         .unwrap();
@@ -715,7 +685,6 @@ mod tests {
             &windows_sendinput,
             &clipboard_paste,
             &clipboard_copy,
-            None,
         )
         .await
         .unwrap();
@@ -746,7 +715,6 @@ mod tests {
             &windows_sendinput,
             &clipboard_paste,
             &clipboard_copy,
-            None,
         )
         .await
         .unwrap();
@@ -785,7 +753,6 @@ mod tests {
             &windows_sendinput,
             &clipboard_paste,
             &clipboard_copy,
-            None,
         )
         .await
         .unwrap();
@@ -809,51 +776,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clipboard_mode_surfaces_platform_warning_and_insert_result() {
-        let keyboard = FakeOutput::err(OutputMode::Keyboard, "keyboard should not be used");
-        let clipboard = FakeOutput::ok(
-            OutputMode::Clipboard,
-            InsertResult::copied_fallback(InsertionStrategy::ClipboardCopyOnly, 4),
-        );
-        let platform_warning = UserError {
-            code: "output_wayland_clipboard_copy_only".to_string(),
-            details: None,
-            retry_count: 0,
-        };
-
-        let outcome = output_with_fallback_using(
-            "text",
-            OutputMode::Clipboard,
-            &keyboard,
-            &clipboard,
-            Some(platform_warning),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(outcome.insert_result.status, InsertStatus::CopiedFallback);
-        assert_eq!(
-            outcome.insert_result.strategy_used,
-            InsertionStrategy::ClipboardCopyOnly
-        );
-        assert_eq!(
-            outcome
-                .warning
-                .as_ref()
-                .map(|warning| warning.code.as_str()),
-            Some("output_wayland_clipboard_copy_only")
-        );
-    }
-
-    #[tokio::test]
     async fn keyboard_and_clipboard_failure_reports_both_errors() {
         let keyboard = FakeOutput::err(OutputMode::Keyboard, "keyboard failed");
         let clipboard = FakeOutput::err(OutputMode::Clipboard, "clipboard failed");
 
-        let error =
-            output_with_fallback_using("text", OutputMode::Keyboard, &keyboard, &clipboard, None)
-                .await
-                .unwrap_err();
+        let error = output_with_fallback_using("text", OutputMode::Keyboard, &keyboard, &clipboard)
+            .await
+            .unwrap_err();
 
         assert!(error.contains("keyboard failed"));
         assert!(error.contains("clipboard failed"));

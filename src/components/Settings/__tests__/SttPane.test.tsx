@@ -112,13 +112,6 @@ const mockAppStore = {
   setSttTestStatus: vi.fn(),
   sttLatencyMs: null as number | null,
   setSttLatencyMs: vi.fn(),
-  platformCapabilities: {
-    os: 'macos',
-    sessionType: 'unknown',
-    globalHotkeyReliable: true,
-    keyboardOutputReliable: true,
-    clipboardAutoPasteReliable: true,
-  },
 }
 
 const mockAuthStore = {
@@ -175,13 +168,6 @@ describe('SttPane', () => {
     }
     mockAppStore.sttTestStatus = 'idle'
     mockAppStore.sttLatencyMs = null
-    mockAppStore.platformCapabilities = {
-      os: 'macos',
-      sessionType: 'unknown',
-      globalHotkeyReliable: true,
-      keyboardOutputReliable: true,
-      clipboardAutoPasteReliable: true,
-    }
     mockAuthStore.user = null
     mockAuthStore.plan = null
     mockAuthStore.source = 'free'

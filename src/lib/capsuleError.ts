@@ -13,8 +13,6 @@ export type CapsuleErrorKey =
   | 'stt_quota_exceeded'
   | 'stt_no_speech_detected'
   | 'output_fallback_clipboard'
-  | 'output_wayland_unsupported'
-  | 'output_wayland_clipboard_copy_only'
   | 'llm_failed'
   | 'llm_quota_exceeded'
   | 'accessibility_required'
@@ -31,8 +29,6 @@ const structuredCapsuleErrorKeys = new Set<CapsuleErrorKey>([
   'stt_quota_exceeded',
   'stt_no_speech_detected',
   'output_fallback_clipboard',
-  'output_wayland_unsupported',
-  'output_wayland_clipboard_copy_only',
   'llm_failed',
   'llm_quota_exceeded',
   'accessibility_required',

@@ -3235,23 +3235,6 @@ mod tests {
         );
     }
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    #[test]
-    fn app_config_new_install_keeps_ctrl_slash_on_linux() {
-        let config = AppConfig::new_install_default();
-        assert_eq!(config.hotkey, "Ctrl+/");
-        assert_eq!(config.hotkey_mode, "hold");
-        assert_eq!(config.ask_hotkey, "Ctrl+.");
-        assert_eq!(
-            config
-                .hotkeys
-                .translate
-                .as_ref()
-                .and_then(ShortcutBinding::to_hotkey_string),
-            Some("Ctrl+Shift+/".to_string())
-        );
-    }
-
     #[cfg(target_os = "macos")]
     #[test]
     fn app_config_migrates_old_mac_default_hotkey_to_fn() {
