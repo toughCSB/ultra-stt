@@ -103,7 +103,8 @@ final class TranscriptionRequest implements Runnable {
                     .header("Authorization", "Bearer " + token).header("Accept", "application/json")
                     .header("x-ultra-stt-polish-style", mode)
                     .header("x-ultra-stt-polish-enabled", Boolean.toString(polish)).post(body).build();
-            Call active = HttpTransport.client(endpoint, address, false).newCall(upload);
+            Call active = HttpTransport.forRecording(HttpTransport.client(endpoint, address, false), wav.length)
+                    .newCall(upload);
             call = active;
             if (cancelled.get()) {
                 active.cancel();
@@ -159,7 +160,7 @@ final class TranscriptionRequest implements Runnable {
             java.util.concurrent.atomic.AtomicReference<String> warning = new java.util.concurrent.atomic.AtomicReference<>();
             String result;
             if (live == null) {
-                result = DirectOpenAi.process(HttpTransport.openAiClient(), token, wav, mode, polish,
+                result = DirectOpenAi.process(HttpTransport.forRecording(HttpTransport.openAiClient(), wav.length), token, wav, mode, polish,
                         cancelled, active -> call = active, warning::set, usageStore::record);
             } else {
                 String raw = live.finish();

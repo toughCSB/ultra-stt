@@ -25,7 +25,9 @@ public final class RecordingActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                | WindowManager.LayoutParams.FLAG_SECURE);
+                | WindowManager.LayoutParams.FLAG_SECURE
+                // A take is cancelled when the screen turns off.
+                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         setFinishOnTouchOutside(false);
         session = getIntent().getLongExtra("session", -1);
@@ -118,6 +120,7 @@ public final class RecordingActivity extends Activity {
         if (service != null) {
             service.recorderDismissed(this);
         }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         recovery = new RecoveryView(this, this::complete);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(recovery);

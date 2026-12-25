@@ -9,8 +9,8 @@ android {
         applicationId 'com.ultrastt.androidvoice'
         minSdk 28
         targetSdk 36
-        versionCode 18
-        versionName '1.1.80-android.18'
+        versionCode 19
+        versionName '1.1.80-android.19'
         testInstrumentationRunner 'com.ultrastt.androidvoice.NetworkChecks'
     }
 
@@ -43,6 +43,7 @@ def voiceTestOutput = layout.buildDirectory.dir('voice-tests')
 tasks.register('compileVoiceTests', JavaCompile) {
     source = files(
         'src/main/java/com/ultrastt/androidvoice/WavCodec.java',
+        'src/main/java/com/ultrastt/androidvoice/LiveSpeech.java',
         'src/main/java/com/ultrastt/androidvoice/Endpoint.java',
         'src/main/java/com/ultrastt/androidvoice/PairedAddress.java',
         'src/main/java/com/ultrastt/androidvoice/Modes.java',

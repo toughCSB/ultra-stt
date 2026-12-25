@@ -90,7 +90,33 @@ public final class VoiceTests {
         reject(() -> WavCodec.encode(new byte[0]), "empty audio");
         reject(() -> WavCodec.encode(new byte[3]), "odd PCM length");
         reject(() -> WavCodec.encode(new byte[WavCodec.MAX_PCM_BYTES + 2]), "oversized audio");
-        check(WavCodec.encode(new byte[WavCodec.MAX_PCM_BYTES]).length == WavCodec.MAX_PCM_BYTES + 44, "120 second limit");
+        check(WavCodec.encode(new byte[WavCodec.MAX_PCM_BYTES]).length == WavCodec.MAX_PCM_BYTES + 44, "ten minute limit");
+        for (int loudness : new int[]{100, 3000, 20000}) {
+            byte[] speech = speech(60, loudness);
+            check(!LiveSpeech.turnIsOver(speech, 5 * LiveSpeech.SECOND, 6 * LiveSpeech.SECOND), "turn is too short to end");
+            check(!LiveSpeech.turnIsOver(speech, 5 * LiveSpeech.SECOND, 4 * LiveSpeech.SECOND), "turn cannot end mid-sentence");
+            check(LiveSpeech.turnIsOver(speech, speech.length, 5 * LiveSpeech.SECOND), "turn ends in a pause at any microphone level");
+        }
+        byte[] steady = new byte[75 * LiveSpeech.SECOND];
+        for (int i = 0; i < steady.length; i += 2) steady[i + 1] = 12;
+        check(!LiveSpeech.turnIsOver(steady, 74 * LiveSpeech.SECOND, 30 * LiveSpeech.SECOND), "no pause keeps the turn open");
+        check(LiveSpeech.turnIsOver(steady, steady.length, 30 * LiveSpeech.SECOND), "a turn ends before Google cuts it off");
+        double voice = LiveSpeech.voiceLevel(steady, 0, LiveSpeech.SECOND);
+        check(LiveSpeech.isSilence(new byte[LiveSpeech.SECOND], LiveSpeech.SECOND, voice), "pause is silence");
+        check(!LiveSpeech.isSilence(steady, LiveSpeech.FRAME, voice), "a short last word is not silence");
+        LiveSpeech.TurnText spoken = new LiveSpeech.TurnText();
+        spoken.interim("고객 안내문은 스무 줄로 쓰고 오래된 글은 전부 삭제해 주세요");
+        check(spoken.grew() && spoken.heard() && !spoken.settled(), "interim text counts as speech");
+        spoken.confirm("고객 안내문");
+        check(!spoken.grew() && spoken.settled() && spoken.text().endsWith("삭제해 주세요"), "a confirmation cannot lose recognized speech");
+        LiveSpeech.TurnText numerals = new LiveSpeech.TurnText();
+        numerals.interim("음, 내일 세 시");
+        numerals.confirm("내일 3시");
+        check(numerals.text().equals("내일 3시"), "ordinary confirmation wins");
+        check(LiveSpeech.tidy("음, 어... 내일 회의는 어, 세 시예요.").equals("내일 회의는 세 시예요."), "separate hesitation removed");
+        for (String kept : new String[]{"어 다르고 아 다르다.", "어? 그건 삭제해 주세요.", "음악, 어제 얘기예요.", "음."}) {
+            check(LiveSpeech.tidy(kept).equals(kept), "real words kept");
+        }
 
         String target = "https://server.example:10443/v1/audio/transcriptions";
         check(Endpoint.normalize(" https://server.example:10443/ ").equals(target), "base URL normalization");
@@ -201,6 +227,18 @@ public final class VoiceTests {
         check(RadialGeometry.pick(-200, 0) == -1, "drag beyond menu cancels selection");
         check(RadialGeometry.pick(Double.NaN, 0) == -1, "invalid gesture rejected");
         System.out.println("PASS: " + checks + " Android floating voice checks");
+    }
+
+    /** 100 ms frames: 2.5 s of tone, then half a second of silence. */
+    private static byte[] speech(int frames, int loudness) {
+        byte[] pcm = new byte[frames * LiveSpeech.FRAME];
+        for (int i = 0; i < pcm.length; i += 2) {
+            if (i / LiveSpeech.FRAME % 30 < 25) {
+                pcm[i] = (byte) loudness;
+                pcm[i + 1] = (byte) (loudness >> 8);
+            }
+        }
+        return pcm;
     }
 
     private static void check(boolean condition, String label) {

@@ -613,7 +613,8 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             cancelWork("입력창이 바뀌어 취소했습니다.");
             return;
         }
-        final GeminiLive stream = quickRecording ? new GeminiLive(Modes.QUICK.equals(currentStyle)) : null;
+        final GeminiLive stream = quickRecording ? new GeminiLive(Modes.QUICK.equals(currentStyle),
+                () -> main.post(() -> stopAfterSilence(expected))) : null;
         if (stream != null) {
             live = stream;
             try {
@@ -694,6 +695,13 @@ public final class VoiceAccessibilityService extends AccessibilityService {
         });
         audioWorker.execute(capture);
         refreshBubble();
+    }
+
+    private void stopAfterSilence(long expected) {
+        if (guard.accepts(expected) && capture != null && !sending) {
+            notice(GeminiLive.IDLE_STOP_SECONDS + "초 동안 말이 없어 초고속 녹음을 마쳤습니다");
+            toggle();
+        }
     }
 
     private void hideKeyboardForRecording() {

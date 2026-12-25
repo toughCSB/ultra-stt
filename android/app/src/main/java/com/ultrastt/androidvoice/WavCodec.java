@@ -6,7 +6,8 @@ import java.nio.charset.StandardCharsets;
 
 final class WavCodec {
     static final int SAMPLE_RATE = 16000;
-    static final int MAX_SECONDS = 120;
+    /** Ten minutes, like the desktop app. */
+    static final int MAX_SECONDS = 600;
     static final int MAX_PCM_BYTES = SAMPLE_RATE * 2 * MAX_SECONDS;
 
     static byte[] encode(byte[] pcm) {

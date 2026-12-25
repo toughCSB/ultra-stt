@@ -36,6 +36,13 @@ final class HttpTransport {
         return builder.build();
     }
 
+    /** Leaves time to upload and transcribe a long recording, like the desktop app. */
+    static OkHttpClient forRecording(OkHttpClient client, int wavBytes) {
+        int seconds = 180 + wavBytes / (WavCodec.SAMPLE_RATE * 2);
+        return client.newBuilder().readTimeout(seconds, TimeUnit.SECONDS)
+                .callTimeout(seconds, TimeUnit.SECONDS).build();
+    }
+
     static OkHttpClient openAiClient() {
         return BASE.newBuilder().dns(Dns.SYSTEM).build();
     }
