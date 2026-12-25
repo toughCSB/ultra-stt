@@ -55,7 +55,7 @@ export function CapsuleRecording() {
             {liveTyping && !editing ? (
               <>
                 <Zap size={12} />
-                {smart ? 'SMART' : 'LIVE'}
+                LIVE
               </>
             ) : polishEnabled || quickStyle ? (
               'STT · AI'

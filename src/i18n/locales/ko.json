@@ -259,7 +259,7 @@
       "repairLocalKey": "새 키로 다시 저장",
       "geminiTitle": "Gemini Live · 초고속 지원",
       "geminiDescription": "말하는 동안 Google이 음성을 인식합니다. 기본은 초고속이며, 스타일을 고르면 이번 한 번만 AI로 다듬습니다.",
-      "geminiRoute": "초고속  ·  Gemini SMART     /     고품질  ·  Gemini → 선택한 AI",
+      "geminiRoute": "초고속  ·  Gemini     /     고품질  ·  Gemini → 선택한 AI",
       "geminiCost": "자비스와 같은 Google 키 사용 · API 사용료 발생",
       "geminiCharges": "이 PC의 자비스 Google 키를 읽어 사용합니다. 녹음 중 이미 전송한 음성은 취소해도 회수할 수 없습니다. 아래 OpenAI 키는 GPT 다듬기에만 사용합니다.",
       "cohereTitle": "로컬 · Cohere Transcribe 2",
