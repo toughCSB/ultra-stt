@@ -33,7 +33,7 @@ For a short reply, just speak and stop. For meeting notes, tap **Structured** wh
 
 ## When to choose a style
 
-**Gemini Live** streams audio to Google while you speak. Quick uses SMART transcription and inserts the final text once when you stop. Interim revisions stay out of your document. The recording goes through one transcription pass, with no second upload to GPT Transcribe.
+**Gemini Live** streams audio to Google while you speak. Quick transcribes your words as spoken and inserts the final text once when you stop. If the connection drops, the app reconnects and resends only the unconfirmed audio. Interim revisions stay out of your document. The recording goes through one transcription pass, with no second upload to GPT Transcribe.
 
 <p align="center">
   <img src="docs/images/1.1.80/style-en.png" width="584" alt="Blue High quality recorder with Clean selected for the current recording">
@@ -47,7 +47,7 @@ For a short reply, just speak and stop. For meeting notes, tap **Structured** wh
 | **Professional** | Revises phrasing for a more formal tone | Customer emails, reports |
 
 - **Before recording**, choose a style on Home for a verbatim-first transcript, then a rewrite. The desktop High quality shortcut also starts on the verbatim path.
-- **During recording**, choose a style to polish the SMART transcript already in progress. The app reuses that text. If the original wording matters, choose the style before speaking.
+- **During recording**, choose a style to polish the transcript already in progress. The app reuses that text. If the original wording matters, choose the style before speaking.
 - **Next time**, the primary Gemini shortcut starts in Quick again. For other engines, the two shortcuts retain their regular dictation and live typing roles.
 
 ## Android

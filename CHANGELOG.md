@@ -6,6 +6,16 @@ Versions below describe source changes. Only the downloads page lists published 
 
 아래 버전은 소스의 변경 기준입니다. 설치 파일이 배포된 버전은 다운로드 페이지에서 확인하세요.
 
+## Unreleased / 배포 전 · Desktop · Android 1.1.80-android.19
+
+- **Long Quick dictations.** Google ended a take by itself after about 3 min 40 s, which failed the whole recording. Audio is now confirmed at pauses about every 30 seconds, and a dropped or expiring connection resends only what is not confirmed yet.
+- **Nothing is edited away.** Quick now transcribes verbatim. SMART treated dictated phrases such as "delete that" as commands and removed sentences.
+- **Automatic stop.** A quiet microphone no longer ends a recording while speech is being recognized.
+- **Recovery.** Long saved recordings are resent at a speed Google accepts.
+- **Android.** The same Quick mode as on the desktop: verbatim, reconnecting, up to 10 minutes instead of 120 seconds, automatic stop after 30 seconds of silence. The screen stays on while recording.
+
+약 3분 40초가 넘는 초고속 녹음이 통째로 실패하던 문제와, "삭제해 주세요" 같은 말을 편집 명령으로 받아들여 문장이 사라지던 문제를 고쳤습니다. 마이크 소리가 작아도 말하는 중에는 자동 종료하지 않으며, 긴 녹음도 복구함에서 다시 전사할 수 있습니다. Android도 같은 방식으로 바꾸고 녹음 제한을 120초에서 10분으로 늘렸으며, 녹음 중에는 화면을 켜 둡니다.
+
 ## 2026-12-22 · Desktop 1.1.80 · Android 1.1.80-android.18
 
 ### Quick dictation / 초고속 받아쓰기
